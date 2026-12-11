@@ -3,12 +3,14 @@ import type {
   FrameOverhead,
   ResizeTarget,
   ScreenWorkArea,
+  SystemDisplayLike,
   WindowAlignment,
 } from './types';
 
 export const MIN_WINDOW_SIZE = 200;
 export const MAX_REASONABLE_OVERHEAD_X = 240;
 export const MAX_REASONABLE_OVERHEAD_Y = 360;
+export const MIN_AUTO_ZOOM = 0.25;
 
 /**
  * 计算浏览器窗口外框（工具栏、标签栏、边框）相对网页可视区的逻辑像素开销。
@@ -35,8 +37,6 @@ export function computeFrameOverhead(
 
 /**
  * 根据目标模式（viewport/window）、页面缩放倍率与当前窗口尺寸计算最终传给 windows.update 的宽高。
- * 当 target === 'viewport' 且页面缩放 zoom !== 1 时，按 CSS 像素换算为窗口逻辑像素，
- * 保证调整后 window.innerWidth / innerHeight 与用户设定的视口尺寸一致。
  */
 export function computeTargetWindowSize(
   desiredWidth: number | null,
@@ -63,12 +63,9 @@ export function computeTargetWindowSize(
   return { width, height };
 }
 
-export const MIN_AUTO_ZOOM = 0.25;
-
 /**
- * 当目标 Viewport 逻辑尺寸超出当前屏幕可用工作区（例如 150% DPI 缩放下的 2.5K 屏幕测试 1920×1080）时，
+ * 当目标 Viewport 逻辑尺寸超出当前屏幕可用工作区时，
  * 计算恰好能完整装入屏幕的页面缩放倍率（向下取整到 0.01，确保不溢出屏幕）。
- * 未超屏时返回 null。
  */
 export function computeAutoZoomForViewport(
   desiredWidth: number | null,
@@ -97,9 +94,94 @@ export function computeAutoZoomForViewport(
     return null;
   }
 
-  // 向下取整到 0.01，确保乘以目标宽高后严格 <= 可用工作区
   const floored = Math.floor(raw * 100) / 100;
   return Math.max(MIN_AUTO_ZOOM, Math.min(0.99, floored));
+}
+
+/**
+ * 从 chrome.system.display.getInfo() 返回的多显示器列表中，
+ * 按窗口中心点或最大交集面积精准匹配当前浏览器窗口所在显示器的真实逻辑工作区。
+ */
+export function resolveDisplayWorkAreaForWindow(
+  displays: readonly SystemDisplayLike[],
+  win: { left?: number; top?: number; width?: number; height?: number }
+): ScreenWorkArea | null {
+  const enabled = displays.filter((d) => d && d.isEnabled !== false && d.workArea?.width > 0 && d.workArea?.height > 0);
+  if (enabled.length === 0) return null;
+
+  let chosen: SystemDisplayLike | undefined;
+
+  if (
+    typeof win.left === 'number' &&
+    typeof win.top === 'number' &&
+    typeof win.width === 'number' &&
+    typeof win.height === 'number'
+  ) {
+    const cx = win.left + win.width / 2;
+    const cy = win.top + win.height / 2;
+
+    // 1. 优先命中窗口中心点所在的显示器
+    chosen = enabled.find(
+      (d) =>
+        cx >= d.bounds.left &&
+        cx < d.bounds.left + d.bounds.width &&
+        cy >= d.bounds.top &&
+        cy < d.bounds.top + d.bounds.height
+    );
+
+    // 2. 若中心点越界，按窗口与显示器的最大交集面积匹配
+    if (!chosen) {
+      let maxArea = 0;
+      for (const d of enabled) {
+        const ix = Math.max(
+          0,
+          Math.min(win.left + win.width, d.bounds.left + d.bounds.width) - Math.max(win.left, d.bounds.left)
+        );
+        const iy = Math.max(
+          0,
+          Math.min(win.top + win.height, d.bounds.top + d.bounds.height) - Math.max(win.top, d.bounds.top)
+        );
+        const area = ix * iy;
+        if (area > maxArea) {
+          maxArea = area;
+          chosen = d;
+        }
+      }
+    }
+  }
+
+  // 3. 兜底主显示器
+  if (!chosen) {
+    chosen = enabled.find((d) => d.isPrimary) ?? enabled[0];
+  }
+
+  return {
+    availLeft: Math.round(chosen.workArea.left),
+    availTop: Math.round(chosen.workArea.top),
+    availWidth: Math.round(chosen.workArea.width),
+    availHeight: Math.round(chosen.workArea.height),
+    screenWidth: Math.round(chosen.bounds.width),
+    screenHeight: Math.round(chosen.bounds.height),
+    systemDpr:
+      typeof chosen.displayZoomFactor === 'number' && chosen.displayZoomFactor > 0
+        ? chosen.displayZoomFactor
+        : undefined,
+  };
+}
+
+/**
+ * 校验 ScreenWorkArea 是否可信（防止网页防指纹或未完成布局时返回 0 或过小的伪装工作区）。
+ */
+export function isValidWorkArea(area?: ScreenWorkArea): area is ScreenWorkArea {
+  return Boolean(
+    area &&
+      Number.isFinite(area.availLeft) &&
+      Number.isFinite(area.availTop) &&
+      Number.isFinite(area.availWidth) &&
+      Number.isFinite(area.availHeight) &&
+      area.availWidth >= 320 &&
+      area.availHeight >= 240
+  );
 }
 
 /**
@@ -127,38 +209,39 @@ export function computeWindowPosition(
     return { left, top };
   }
 
-  if (!workArea || workArea.availWidth <= 0 || workArea.availHeight <= 0) {
+  if (!isValidWorkArea(workArea)) {
     return null;
   }
 
   const { availLeft, availTop, availWidth, availHeight } = workArea;
+  const effW = Math.min(targetWidth, availWidth);
+  const effH = Math.min(targetHeight, availHeight);
   let left = availLeft;
   let top = availTop;
 
   switch (alignment) {
     case 'center':
-      left = availLeft + Math.round((availWidth - targetWidth) / 2);
-      top = availTop + Math.round((availHeight - targetHeight) / 2);
+      left = availLeft + Math.round((availWidth - effW) / 2);
+      top = availTop + Math.round((availHeight - effH) / 2);
       break;
     case 'top-left':
       left = availLeft;
       top = availTop;
       break;
     case 'top-right':
-      left = availLeft + availWidth - targetWidth;
+      left = availLeft + availWidth - effW;
       top = availTop;
       break;
     case 'bottom-left':
       left = availLeft;
-      top = availTop + availHeight - targetHeight;
+      top = availTop + availHeight - effH;
       break;
     case 'bottom-right':
-      left = availLeft + availWidth - targetWidth;
-      top = availTop + availHeight - targetHeight;
+      left = availLeft + availWidth - effW;
+      top = availTop + availHeight - effH;
       break;
   }
 
-  // 防止标题栏跑到屏幕可用区域上方不可拖动
   const clampedTop = Math.max(availTop, top);
   const clampedLeft = Math.max(availLeft, left);
   return { left: Math.round(clampedLeft), top: Math.round(clampedTop) };
@@ -166,7 +249,6 @@ export function computeWindowPosition(
 
 /**
  * 将键盘事件规范化为统一的快捷键字符串，例如 "Alt+Shift+1"、"Ctrl+Shift+K"。
- * 忽略单独按下修饰键的情况。
  */
 export function normalizeShortcutFromEvent(ev: {
   ctrlKey: boolean;
@@ -187,14 +269,12 @@ export function normalizeShortcutFromEvent(ev: {
   if (ev.altKey) parts.push('Alt');
   if (ev.shiftKey) parts.push('Shift');
 
-  // 至少包含一个非 Shift 的修饰键（或功能键 F1-F12），避免干扰普通打字
   const isFnKey = /^F([1-9]|1[0-2])$/i.test(key);
   if (parts.length === 0 || (parts.length === 1 && parts[0] === 'Shift' && !isFnKey)) {
     return null;
   }
 
   let mainKey = key;
-  // 处理 Alt/Option 在 macOS 上产生特殊字符的问题，优先回退到物理 code
   if (ev.code && /^Digit[0-9]$/.test(ev.code)) {
     mainKey = ev.code.slice(5);
   } else if (ev.code && /^Key[A-Z]$/.test(ev.code)) {
@@ -217,63 +297,6 @@ export function normalizeShortcutString(raw?: string): string | undefined {
     .filter(Boolean);
   if (cleaned.length < 2) return undefined;
   return cleaned.join('+');
-}
-
-export interface SplitLayoutResult {
-  main: { left: number; top: number; width: number; height: number };
-  devtools: { left: number; top: number; width: number; height: number };
-}
-
-/**
- * 计算主浏览器窗口与独立 DevTools 窗口的防遮挡紧贴分屏布局。
- * direction='right': 主窗口在左、DevTools 在右；
- * direction='bottom': 主窗口在上、DevTools 在下。
- */
-export function computeSplitLayout(
-  workArea: ScreenWorkArea,
-  direction: 'right' | 'bottom',
-  ratio = 0.62
-): SplitLayoutResult {
-  const safeRatio = Math.max(0.35, Math.min(0.8, Number.isFinite(ratio) ? ratio : 0.62));
-  const { availLeft, availTop, availWidth, availHeight } = workArea;
-
-  if (direction === 'bottom') {
-    const mainH = Math.max(MIN_WINDOW_SIZE, Math.round(availHeight * safeRatio));
-    const dtH = Math.max(MIN_WINDOW_SIZE, availHeight - mainH);
-    const adjustedMainH = Math.max(MIN_WINDOW_SIZE, availHeight - dtH);
-    return {
-      main: {
-        left: Math.round(availLeft),
-        top: Math.round(availTop),
-        width: Math.max(MIN_WINDOW_SIZE, Math.round(availWidth)),
-        height: adjustedMainH,
-      },
-      devtools: {
-        left: Math.round(availLeft),
-        top: Math.round(availTop + adjustedMainH),
-        width: Math.max(MIN_WINDOW_SIZE, Math.round(availWidth)),
-        height: dtH,
-      },
-    };
-  }
-
-  const mainW = Math.max(MIN_WINDOW_SIZE, Math.round(availWidth * safeRatio));
-  const dtW = Math.max(MIN_WINDOW_SIZE, availWidth - mainW);
-  const adjustedMainW = Math.max(MIN_WINDOW_SIZE, availWidth - dtW);
-  return {
-    main: {
-      left: Math.round(availLeft),
-      top: Math.round(availTop),
-      width: adjustedMainW,
-      height: Math.max(MIN_WINDOW_SIZE, Math.round(availHeight)),
-    },
-    devtools: {
-      left: Math.round(availLeft + adjustedMainW),
-      top: Math.round(availTop),
-      width: dtW,
-      height: Math.max(MIN_WINDOW_SIZE, Math.round(availHeight)),
-    },
-  };
 }
 
 /**
@@ -303,46 +326,4 @@ export function getBreakpointBadge(
   if (viewportWidth >= 768) return 'md';
   if (viewportWidth >= 640) return 'sm';
   return 'xs';
-}
-
-export const MIN_PAIRED_DEVTOOLS_WIDTH = 360;
-
-/**
- * 手机/平板紧凑预览窗 + 独立 DevTools 自动贴边布局：
- * 主窗口靠工作区左边缘（垂直居中或贴顶），独立 DevTools 紧贴其右侧占满剩余宽度。
- * 若右侧剩余宽度不足 360px，返回 null（不强行挤压）。
- */
-export function computePairedDevToolsLayout(
-  mainSize: { width: number; height: number },
-  workArea: ScreenWorkArea | undefined
-): SplitLayoutResult | null {
-  if (!workArea || workArea.availWidth <= 0 || workArea.availHeight <= 0) {
-    return null;
-  }
-
-  const remainingW = workArea.availWidth - mainSize.width;
-  if (remainingW < MIN_PAIRED_DEVTOOLS_WIDTH) {
-    return null;
-  }
-
-  const mainLeft = Math.round(workArea.availLeft);
-  const mainTop = Math.max(
-    Math.round(workArea.availTop),
-    Math.round(workArea.availTop + (workArea.availHeight - mainSize.height) / 2)
-  );
-
-  return {
-    main: {
-      left: mainLeft,
-      top: mainTop,
-      width: Math.round(mainSize.width),
-      height: Math.round(mainSize.height),
-    },
-    devtools: {
-      left: Math.round(workArea.availLeft + mainSize.width),
-      top: Math.round(workArea.availTop),
-      width: Math.round(remainingW),
-      height: Math.round(workArea.availHeight),
-    },
-  };
 }

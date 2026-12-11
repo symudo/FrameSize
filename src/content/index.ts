@@ -3,9 +3,8 @@ import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
 import { loadAppData, STORAGE_KEYS } from '../shared/storage';
 import type { Preset, RuntimeMessage, ScreenWorkArea, Settings, ViewportMetrics } from '../shared/types';
-import { FloatingDevToolsBar } from './devtoolsBar';
 
-// 仅在顶层窗口运行且防止扩展升级自动补注时重复初始化
+// 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
 if (window === window.top && !winGuard.__framesizeContentLoaded) {
   winGuard.__framesizeContentLoaded = true;
@@ -192,7 +191,6 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
     if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
 
-    // 触发过渡动画
     requestAnimationFrame(() => {
       el.classList.add('visible');
     });
@@ -206,14 +204,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     }, settings.tooltipDuration);
   };
 
-  const floatingBar = new FloatingDevToolsBar(settings, getScreenWorkArea);
-
   const refreshState = async () => {
     try {
       const data = await loadAppData();
       settings = data.settings;
       presets = data.presets;
-      floatingBar.updateSettings(settings);
     } catch {
       // ignore if extension context invalidated
     }
@@ -226,18 +221,10 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     return target.isContentEditable;
   };
 
-  // 初始化数据后再启用 resize tooltip，防止页面初次加载误弹
   void refreshState().then(() => {
     lastInnerW = window.innerWidth;
     lastInnerH = window.innerHeight;
     isReady = true;
-    void floatingBar.syncFromBackground();
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      void floatingBar.syncFromBackground();
-    }
   });
 
   window.addEventListener(
@@ -281,11 +268,6 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
       showTooltip(message.windowWidth, message.windowHeight);
-      sendResponse({ ok: true });
-      return false;
-    }
-    if (message.type === 'DEVTOOLS_STATE_UPDATED') {
-      floatingBar.updateState(message.state);
       sendResponse({ ok: true });
       return false;
     }

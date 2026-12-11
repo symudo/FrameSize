@@ -43,6 +43,7 @@ function writeManifests() {
 
   const chromiumManifest = {
     ...base,
+    permissions: [...(base.permissions ?? []), 'system.display'],
     background: {
       service_worker: 'background.js',
     },

@@ -135,26 +135,6 @@ export function sanitizeSettings(raw: unknown): Settings {
         ? obj.autoZoomOversized
         : DEFAULT_SETTINGS.autoZoomOversized,
     language: lang === 'auto' || lang === 'zh' || lang === 'en' ? lang : DEFAULT_SETTINGS.language,
-    devtoolsFloatingBar:
-      typeof obj.devtoolsFloatingBar === 'boolean'
-        ? obj.devtoolsFloatingBar
-        : DEFAULT_SETTINGS.devtoolsFloatingBar,
-    devtoolsSplitRatio:
-      Number.isFinite(Number(obj.devtoolsSplitRatio)) &&
-      Number(obj.devtoolsSplitRatio) >= 0.35 &&
-      Number(obj.devtoolsSplitRatio) <= 0.8
-        ? Number(Number(obj.devtoolsSplitRatio).toFixed(2))
-        : DEFAULT_SETTINGS.devtoolsSplitRatio,
-    devtoolsOpacity:
-      Number.isFinite(Number(obj.devtoolsOpacity)) &&
-      Number(obj.devtoolsOpacity) >= 50 &&
-      Number(obj.devtoolsOpacity) <= 95
-        ? Math.round(Number(obj.devtoolsOpacity))
-        : DEFAULT_SETTINGS.devtoolsOpacity,
-    devtoolsAutoDockCompact:
-      typeof obj.devtoolsAutoDockCompact === 'boolean'
-        ? obj.devtoolsAutoDockCompact
-        : DEFAULT_SETTINGS.devtoolsAutoDockCompact,
   };
 }
 

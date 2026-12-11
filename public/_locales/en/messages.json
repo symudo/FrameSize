@@ -3,7 +3,7 @@
     "message": "FrameSize"
   },
   "extDescription": {
-    "message": "Precision browser window & viewport resizer with undocked DevTools pin, floating collapse button, opacity, and split-screen."
+    "message": "Modern browser window & viewport resizer with precision centering, CSS breakpoint badges, auto-zoom, live tooltip, and sync."
   },
   "cmdOpenPopup": {
     "message": "Open FrameSize popup"
@@ -14,17 +14,8 @@
   "cmdUndo": {
     "message": "Restore previous window size"
   },
-  "cmdDevToolsPin": {
-    "message": "Toggle Always-on-Top for undocked DevTools"
-  },
-  "cmdDevToolsCollapse": {
-    "message": "Collapse undocked DevTools to floating button / Expand"
-  },
-  "cmdDevToolsSplit": {
-    "message": "Split screen: browser + undocked DevTools"
-  },
-  "cmdDevToolsOpacity": {
-    "message": "Toggle translucent mode for undocked DevTools"
+  "cmdCenter": {
+    "message": "Center current window on screen"
   },
   "cmdPreset1": {
     "message": "Apply preset #1"

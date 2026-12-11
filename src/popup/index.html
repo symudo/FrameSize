@@ -14,6 +14,7 @@
         <span class="brand-name">FrameSize</span>
       </div>
       <div class="header-actions">
+        <button class="icon-btn" id="btn-center" type="button"></button>
         <button class="icon-btn" id="btn-rotate" type="button"></button>
         <button class="icon-btn" id="btn-undo" type="button" disabled></button>
         <button class="icon-btn" id="btn-maximize" type="button"></button>
@@ -28,7 +29,7 @@
           <div class="metric-label-row">
             <span class="metric-label" id="lbl-viewport">Viewport</span>
             <span class="bp-pill hidden" id="bp-pill">lg</span>
-            <span class="zoom-pill hidden" id="zoom-pill">100%</span>
+            <button type="button" class="zoom-pill hidden" id="zoom-pill">100%</button>
           </div>
           <span class="metric-value primary" id="val-viewport">-- × --</span>
         </div>
@@ -42,21 +43,6 @@
     </section>
 
     <div class="restricted-banner hidden" id="restricted-banner"></div>
-
-    <section class="devtools-card hidden" id="devtools-card">
-      <div class="devtools-head">
-        <span class="devtools-icon" id="devtools-icon"></span>
-        <span class="devtools-title" id="lbl-devtools">DevTools</span>
-        <span class="helper-dot" id="helper-dot"></span>
-      </div>
-      <div class="devtools-actions">
-        <button type="button" class="dt-pill" id="btn-dt-pin"></button>
-        <button type="button" class="dt-pill" id="btn-dt-collapse"></button>
-        <button type="button" class="dt-icon-btn" id="btn-dt-opacity"></button>
-        <button type="button" class="dt-icon-btn" id="btn-dt-split-r"></button>
-        <button type="button" class="dt-icon-btn" id="btn-dt-split-b"></button>
-      </div>
-    </section>
 
     <section class="presets-section">
       <div class="section-head">

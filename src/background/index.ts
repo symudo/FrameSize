@@ -3,27 +3,19 @@ import { ext, getSessionStorage } from '../shared/ext';
 import {
   computeAutoZoomForViewport,
   computeFrameOverhead,
-  computePairedDevToolsLayout,
   computeTargetWindowSize,
   computeWindowPosition,
+  isValidWorkArea,
+  resolveDisplayWorkAreaForWindow,
 } from '../shared/geometry';
 import { initializeStorageDefaults, loadAppData } from '../shared/storage';
-import {
-  dockDevToolsToRect,
-  getDevToolsState,
-  hasUndockedDevTools,
-  scheduleDevToolsBroadcast,
-  splitBrowserWithDevTools,
-  toggleDevToolsCollapse,
-  toggleDevToolsOpacity,
-  toggleDevToolsPin,
-} from './devtools';
 import type {
   CurrentDimensions,
   FrameOverhead,
   ResizePayload,
   RuntimeMessage,
   ScreenWorkArea,
+  SystemDisplayLike,
   ViewportMetrics,
   WindowSnapshot,
 } from '../shared/types';
@@ -82,6 +74,108 @@ async function setTabZoomSafe(tabId: number | undefined, zoom: number): Promise<
   }
 }
 
+async function getSystemDisplayWorkArea(
+  win: chrome.windows.Window
+): Promise<ScreenWorkArea | null> {
+  const sysDisplay = (
+    ext as unknown as {
+      system?: { display?: { getInfo: () => Promise<SystemDisplayLike[]> } };
+    }
+  ).system?.display;
+  if (!sysDisplay?.getInfo) {
+    return null;
+  }
+  try {
+    const displays = await sysDisplay.getInfo();
+    if (!Array.isArray(displays) || displays.length === 0) return null;
+    return resolveDisplayWorkAreaForWindow(displays, win);
+  } catch {
+    return null;
+  }
+}
+
+async function getCachedOverhead(): Promise<FrameOverhead> {
+  try {
+    const store = await getSessionStorage().get(SESSION_OVERHEAD_KEY);
+    const val = store[SESSION_OVERHEAD_KEY] as FrameOverhead | undefined;
+    if (val && typeof val.dx === 'number' && typeof val.dy === 'number') {
+      return val;
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_OVERHEAD };
+}
+
+async function setCachedOverhead(overhead: FrameOverhead): Promise<void> {
+  try {
+    await getSessionStorage().set({ [SESSION_OVERHEAD_KEY]: overhead });
+  } catch {
+    // ignore
+  }
+}
+
+async function getCachedScreen(): Promise<ScreenWorkArea | undefined> {
+  try {
+    const store = await getSessionStorage().get(SESSION_SCREEN_KEY);
+    const val = store[SESSION_SCREEN_KEY] as ScreenWorkArea | undefined;
+    return isValidWorkArea(val) ? val : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function setCachedScreen(screen?: ScreenWorkArea): Promise<void> {
+  if (!isValidWorkArea(screen)) return;
+  try {
+    await getSessionStorage().set({ [SESSION_SCREEN_KEY]: screen });
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * 权威解析当前浏览器窗口所在显示器的逻辑工作区：
+ * 1. Chromium（Chrome/Edge）优先使用 chrome.system.display（免疫网页 window.screen 伪装与多屏偏差）；
+ * 2. Firefox 等环境回退到 Popup/页面上报的 window.screen（并做有效性校验）。
+ */
+async function resolveWorkArea(
+  win: chrome.windows.Window,
+  hintScreen?: ScreenWorkArea,
+  metricsScreen?: ScreenWorkArea,
+  zoom = 1
+): Promise<ScreenWorkArea | undefined> {
+  const [sysArea, cachedScreen] = await Promise.all([
+    getSystemDisplayWorkArea(win),
+    getCachedScreen(),
+  ]);
+
+  const pageSysDpr =
+    metricsScreen?.systemDpr && zoom > 0
+      ? Number((metricsScreen.systemDpr / zoom).toFixed(2))
+      : undefined;
+  const resolvedDpr =
+    hintScreen?.systemDpr ??
+    pageSysDpr ??
+    cachedScreen?.systemDpr ??
+    sysArea?.systemDpr;
+
+  const baseArea =
+    (isValidWorkArea(sysArea ?? undefined) ? sysArea! : undefined) ??
+    (isValidWorkArea(hintScreen) ? hintScreen : undefined) ??
+    (isValidWorkArea(metricsScreen) ? metricsScreen : undefined) ??
+    cachedScreen;
+
+  if (!baseArea) return undefined;
+
+  const merged: ScreenWorkArea = {
+    ...baseArea,
+    systemDpr: resolvedDpr,
+  };
+  await setCachedScreen(merged);
+  return merged;
+}
+
 async function getAutoZoomMap(): Promise<Record<string, number>> {
   try {
     const store = await getSessionStorage().get(SESSION_AUTO_ZOOM_KEY);
@@ -122,45 +216,6 @@ async function popAutoZoomOrigin(tabId: number): Promise<number | null> {
   return prev;
 }
 
-async function getCachedOverhead(): Promise<FrameOverhead> {
-  try {
-    const store = await getSessionStorage().get(SESSION_OVERHEAD_KEY);
-    const val = store[SESSION_OVERHEAD_KEY] as FrameOverhead | undefined;
-    if (val && typeof val.dx === 'number' && typeof val.dy === 'number') {
-      return val;
-    }
-  } catch {
-    // ignore
-  }
-  return { ...DEFAULT_OVERHEAD };
-}
-
-async function setCachedOverhead(overhead: FrameOverhead): Promise<void> {
-  try {
-    await getSessionStorage().set({ [SESSION_OVERHEAD_KEY]: overhead });
-  } catch {
-    // ignore
-  }
-}
-
-async function getCachedScreen(): Promise<ScreenWorkArea | undefined> {
-  try {
-    const store = await getSessionStorage().get(SESSION_SCREEN_KEY);
-    return store[SESSION_SCREEN_KEY] as ScreenWorkArea | undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-async function setCachedScreen(screen?: ScreenWorkArea): Promise<void> {
-  if (!screen || screen.availWidth <= 0 || screen.availHeight <= 0) return;
-  try {
-    await getSessionStorage().set({ [SESSION_SCREEN_KEY]: screen });
-  } catch {
-    // ignore
-  }
-}
-
 async function getUndoMap(): Promise<Record<string, WindowSnapshot[]>> {
   try {
     const store = await getSessionStorage().get(SESSION_HISTORY_KEY);
@@ -193,7 +248,6 @@ async function pushUndoSnapshot(
   const key = String(win.id);
   const stack = Array.isArray(map[key]) ? map[key] : [];
   const last = stack[stack.length - 1];
-  // 避免连续存入完全相同的快照
   if (
     last &&
     last.width === snapshot.width &&
@@ -238,6 +292,68 @@ async function hasUndoHistory(windowId?: number): Promise<boolean> {
   return Array.isArray(stack) && stack.length > 0;
 }
 
+/**
+ * 退出最大化/全屏态并轮询确认窗口真正落定为 normal 态，
+ * 避免 Chrome 159+ 在恢复动画未完成时忽略随后传入的 left/top 导致窗口落回 (0, 0)。
+ */
+async function ensureNormalWindowState(win: chrome.windows.Window): Promise<void> {
+  if (win.id === undefined || !win.state || win.state === 'normal') {
+    return;
+  }
+  await ext.windows.update(win.id, { state: 'normal' });
+  for (let i = 0; i < 8; i++) {
+    await sleep(30);
+    try {
+      const check = await ext.windows.get(win.id);
+      if (check.state === 'normal') {
+        await sleep(25);
+        return;
+      }
+    } catch {
+      return;
+    }
+  }
+}
+
+/**
+ * 在 resize + move 完成后复验窗口真实位置；
+ * 若浏览器因同帧尺寸变化吞掉坐标（例如归零到左上角 0,0）或尺寸被系统轻微钳制，
+ * 按窗口实际尺寸重算目标坐标并单独补发一次纯定位 update({ left, top })。
+ */
+async function verifyAndCorrectPosition(
+  windowId: number,
+  alignment: ResizePayload['alignment'],
+  workArea: ScreenWorkArea | undefined,
+  customPos: { left?: number; top?: number }
+): Promise<chrome.windows.Window> {
+  await sleep(55);
+  let actualWin = await ext.windows.get(windowId);
+  if (!alignment || alignment === 'keep') {
+    return actualWin;
+  }
+
+  const expectedPos = computeWindowPosition(
+    alignment,
+    actualWin.width ?? 0,
+    actualWin.height ?? 0,
+    workArea,
+    customPos
+  );
+  if (!expectedPos) {
+    return actualWin;
+  }
+
+  const dx = Math.abs((actualWin.left ?? 0) - expectedPos.left);
+  const dy = Math.abs((actualWin.top ?? 0) - expectedPos.top);
+  if (dx > 4 || dy > 4) {
+    actualWin = await ext.windows.update(windowId, {
+      left: expectedPos.left,
+      top: expectedPos.top,
+    });
+  }
+  return actualWin;
+}
+
 async function notifyTooltip(
   tabId: number | undefined,
   windowWidth?: number,
@@ -260,30 +376,14 @@ async function getCurrentDimensions(
   autoZoomApplied = false
 ): Promise<CurrentDimensions> {
   const { win, tab } = await getActiveWindowAndTab();
-  const [metrics, zoom, canUndo, cachedScreen] = await Promise.all([
+  const [metrics, zoom, canUndo] = await Promise.all([
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
     hasUndoHistory(win.id),
-    getCachedScreen(),
   ]);
 
-  let resolvedScreen: ScreenWorkArea | undefined = hintScreen ?? cachedScreen;
-  if (metrics?.screen) {
-    // 网页内 devicePixelRatio 包含页面 zoom，除以 zoom 还原系统 DPI 缩放；Popup 传来的 systemDpr 本身即为 100% 纯系统缩放
-    const pageSysDpr =
-      metrics.screen.systemDpr && zoom > 0
-        ? Number((metrics.screen.systemDpr / zoom).toFixed(2))
-        : undefined;
-    resolvedScreen = {
-      ...metrics.screen,
-      systemDpr: hintScreen?.systemDpr ?? pageSysDpr ?? cachedScreen?.systemDpr,
-    };
-  }
-  if (resolvedScreen) {
-    await setCachedScreen(resolvedScreen);
-  }
+  const resolvedScreen = await resolveWorkArea(win, hintScreen, metrics?.screen, zoom);
 
-  // 仅在普通非最大化窗口状态下更新边框开销缓存，避免最大化态隐形边框污染缓存
   if (metrics && win.type === 'normal' && win.state === 'normal' && win.width && win.height) {
     const overhead = computeFrameOverhead(
       win.width,
@@ -318,27 +418,13 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
     throw new Error('No active browser window');
   }
 
-  const [metrics, zoom, cachedOverhead, cachedScreen] = await Promise.all([
+  const [metrics, zoom, cachedOverhead] = await Promise.all([
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
     getCachedOverhead(),
-    getCachedScreen(),
   ]);
 
-  const pageSysDpr =
-    metrics?.screen?.systemDpr && zoom > 0
-      ? Number((metrics.screen.systemDpr / zoom).toFixed(2))
-      : undefined;
-  const rawWorkArea = metrics?.screen ?? payload.screen ?? cachedScreen;
-  const workArea: ScreenWorkArea | undefined = rawWorkArea
-    ? {
-        ...rawWorkArea,
-        systemDpr: payload.screen?.systemDpr ?? pageSysDpr ?? cachedScreen?.systemDpr,
-      }
-    : undefined;
-  if (workArea) {
-    await setCachedScreen(workArea);
-  }
+  const workArea = await resolveWorkArea(win, payload.screen, metrics?.screen, zoom);
 
   const currentWidth = win.width ?? 1280;
   const currentHeight = win.height ?? 800;
@@ -371,37 +457,42 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
       focused: true,
     });
 
-    // 若为 viewport 模式，创建后再精准微调一次
-    if (payload.target === 'viewport' && created?.id !== undefined) {
-      await sleep(100);
-      const afterMetrics = await queryTabMetrics(tab.id);
-      if (afterMetrics) {
-        const createdWin = await ext.windows.get(created.id);
-        const realOverhead = computeFrameOverhead(
-          createdWin.width ?? initialSize.width,
-          createdWin.height ?? initialSize.height,
-          afterMetrics.innerWidth,
-          afterMetrics.innerHeight,
-          zoom
-        );
-        const corrected = computeTargetWindowSize(
-          payload.width,
-          payload.height,
-          'viewport',
-          {
-            width: createdWin.width ?? initialSize.width,
-            height: createdWin.height ?? initialSize.height,
-          },
-          realOverhead,
-          zoom
-        );
-        if (
-          Math.abs(corrected.width - (createdWin.width ?? 0)) > 1 ||
-          Math.abs(corrected.height - (createdWin.height ?? 0)) > 1
-        ) {
-          await ext.windows.update(created.id, corrected);
+    if (created?.id !== undefined) {
+      if (payload.target === 'viewport') {
+        await sleep(100);
+        const afterMetrics = await queryTabMetrics(tab.id);
+        if (afterMetrics) {
+          const createdWin = await ext.windows.get(created.id);
+          const realOverhead = computeFrameOverhead(
+            createdWin.width ?? initialSize.width,
+            createdWin.height ?? initialSize.height,
+            afterMetrics.innerWidth,
+            afterMetrics.innerHeight,
+            zoom
+          );
+          const corrected = computeTargetWindowSize(
+            payload.width,
+            payload.height,
+            'viewport',
+            {
+              width: createdWin.width ?? initialSize.width,
+              height: createdWin.height ?? initialSize.height,
+            },
+            realOverhead,
+            zoom
+          );
+          if (
+            Math.abs(corrected.width - (createdWin.width ?? 0)) > 1 ||
+            Math.abs(corrected.height - (createdWin.height ?? 0)) > 1
+          ) {
+            await ext.windows.update(created.id, corrected);
+          }
         }
       }
+      await verifyAndCorrectPosition(created.id, payload.alignment ?? 'center', workArea, {
+        left: payload.left,
+        top: payload.top,
+      });
     }
 
     return getCurrentDimensions(workArea);
@@ -443,7 +534,6 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
         autoZoomApplied = true;
       }
     } else {
-      // 目标尺寸未超屏或切换到 Window 模式：若此前由插件自动缩放过，平滑恢复原缩放倍率
       const originZoom = await popAutoZoomOrigin(tab.id);
       if (originZoom !== null && Math.abs(originZoom - zoom) > 0.005) {
         const ok = await setTabZoomSafe(tab.id, originZoom);
@@ -464,27 +554,17 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
     effectiveZoom
   );
 
-  // 手机/平板预设 + 独立 DevTools 自动贴边联动（预览窗靠左、DevTools 紧贴右侧补满剩余屏幕）
-  let pairedLayout: ReturnType<typeof computePairedDevToolsLayout> = null;
-  const isCompactPreset = payload.presetIcon === 'mobile' || payload.presetIcon === 'tablet';
-  if (settings.devtoolsAutoDockCompact && isCompactPreset && workArea) {
-    if (await hasUndockedDevTools()) {
-      pairedLayout = computePairedDevToolsLayout(targetSize, workArea);
-    }
-  }
+  const customPos = { left: payload.left, top: payload.top };
+  const pos = computeWindowPosition(
+    payload.alignment,
+    targetSize.width,
+    targetSize.height,
+    workArea,
+    customPos
+  );
 
-  const pos = pairedLayout
-    ? { left: pairedLayout.main.left, top: pairedLayout.main.top }
-    : computeWindowPosition(payload.alignment, targetSize.width, targetSize.height, workArea, {
-        left: payload.left,
-        top: payload.top,
-      });
-
-  // 最大化或全屏态必须先恢复 normal，否则 Chrome/Firefox 会报错或忽略宽高
-  if (win.state && win.state !== 'normal') {
-    await ext.windows.update(win.id, { state: 'normal' });
-    await sleep(40);
-  }
+  // 最大化或全屏态先恢复并等待 normal 态落定
+  await ensureNormalWindowState(win);
 
   const updateInfo: chrome.windows.UpdateInfo = {
     width: targetSize.width,
@@ -493,7 +573,7 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
   };
   let updatedWin = await ext.windows.update(win.id, updateInfo);
 
-  // Viewport 模式执行一次精准微调（防止工具栏折行、最大化切换或滚动条变化带来的像素偏差）
+  // Viewport 模式执行一次精准微调
   if (payload.target === 'viewport' && metrics && tab?.id !== undefined) {
     await sleep(70);
     const afterMetrics = await queryTabMetrics(tab.id);
@@ -512,15 +592,13 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
           200,
           Math.round((updatedWin.height ?? targetSize.height) + errCssH * effectiveZoom)
         );
-        if (pairedLayout && workArea) {
-          pairedLayout = computePairedDevToolsLayout({ width: refinedW, height: refinedH }, workArea);
-        }
-        const refinedPos = pairedLayout
-          ? { left: pairedLayout.main.left, top: pairedLayout.main.top }
-          : computeWindowPosition(payload.alignment, refinedW, refinedH, workArea, {
-              left: payload.left,
-              top: payload.top,
-            });
+        const refinedPos = computeWindowPosition(
+          payload.alignment,
+          refinedW,
+          refinedH,
+          workArea,
+          customPos
+        );
         updatedWin = await ext.windows.update(win.id, {
           width: refinedW,
           height: refinedH,
@@ -542,9 +620,8 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
     }
   }
 
-  if (pairedLayout) {
-    await dockDevToolsToRect(pairedLayout.devtools);
-  }
+  // 最终位置复验补调（彻底防止 Chrome 159 同帧 resize+move 丢弃坐标回落到左上角 0,0）
+  updatedWin = await verifyAndCorrectPosition(win.id, payload.alignment, workArea, customPos);
 
   await notifyTooltip(tab?.id, updatedWin.width, updatedWin.height);
   return getCurrentDimensions(workArea, autoZoomApplied);
@@ -552,13 +629,12 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
 
 async function rotateCurrentWindow(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
   const current = await getCurrentDimensions(hintScreen);
-  // 优先旋转 Viewport（若可读），否则旋转 Window
   if (current.viewportWidth && current.viewportHeight) {
     return applyResize({
       width: current.viewportHeight,
       height: current.viewportWidth,
       target: 'viewport',
-      alignment: 'keep',
+      alignment: 'center',
       screen: hintScreen,
     });
   }
@@ -566,9 +642,39 @@ async function rotateCurrentWindow(hintScreen?: ScreenWorkArea): Promise<Current
     width: current.windowHeight,
     height: current.windowWidth,
     target: 'window',
-    alignment: 'keep',
+    alignment: 'center',
     screen: hintScreen,
   });
+}
+
+async function centerCurrentWindow(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab();
+  if (win.id === undefined) {
+    throw new Error('No active browser window');
+  }
+  const [metrics, zoom] = await Promise.all([queryTabMetrics(tab?.id), getTabZoom(tab?.id)]);
+  const workArea = await resolveWorkArea(win, hintScreen, metrics?.screen, zoom);
+
+  await pushUndoSnapshot(win, tab?.id, zoom);
+  await ensureNormalWindowState(win);
+
+  const cur = await ext.windows.get(win.id);
+  const pos = computeWindowPosition('center', cur.width ?? 1280, cur.height ?? 800, workArea);
+  if (pos) {
+    await ext.windows.update(win.id, { left: pos.left, top: pos.top });
+    await verifyAndCorrectPosition(win.id, 'center', workArea, {});
+  }
+  return getCurrentDimensions(workArea);
+}
+
+async function resetCurrentTabZoom(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
+  const { tab } = await getActiveWindowAndTab();
+  if (tab?.id !== undefined) {
+    await setTabZoomSafe(tab.id, 1);
+    await popAutoZoomOrigin(tab.id);
+    await sleep(40);
+  }
+  return getCurrentDimensions(hintScreen);
 }
 
 async function undoResize(): Promise<CurrentDimensions> {
@@ -589,13 +695,14 @@ async function undoResize(): Promise<CurrentDimensions> {
   if (snapshot.state === 'maximized' || snapshot.state === 'fullscreen') {
     await ext.windows.update(win.id, { state: snapshot.state });
   } else {
-    if (win.state && win.state !== 'normal') {
-      await ext.windows.update(win.id, { state: 'normal' });
-      await sleep(30);
-    }
+    await ensureNormalWindowState(win);
     const updated = await ext.windows.update(win.id, {
       width: snapshot.width,
       height: snapshot.height,
+      left: snapshot.left,
+      top: snapshot.top,
+    });
+    await verifyAndCorrectPosition(win.id, 'custom', undefined, {
       left: snapshot.left,
       top: snapshot.top,
     });
@@ -633,7 +740,6 @@ async function applyPresetById(
     top: preset.top,
     screen,
     popOut,
-    presetIcon: preset.icon,
   });
 }
 
@@ -647,22 +753,14 @@ async function handleMessage(message: RuntimeMessage): Promise<unknown> {
       return applyPresetById(message.presetId, message.screen, message.popOut);
     case 'ROTATE_WINDOW':
       return rotateCurrentWindow(message.screen);
+    case 'CENTER_WINDOW':
+      return centerCurrentWindow(message.screen);
+    case 'RESET_ZOOM':
+      return resetCurrentTabZoom(message.screen);
     case 'UNDO_RESIZE':
       return undoResize();
     case 'MAXIMIZE_WINDOW':
       return maximizeWindow();
-    case 'GET_DEVTOOLS_STATE':
-      return getDevToolsState();
-    case 'TOGGLE_DEVTOOLS_PIN':
-      return toggleDevToolsPin();
-    case 'TOGGLE_DEVTOOLS_COLLAPSE':
-      return toggleDevToolsCollapse();
-    case 'TOGGLE_DEVTOOLS_OPACITY':
-      return toggleDevToolsOpacity();
-    case 'SPLIT_DEVTOOLS': {
-      const workArea = message.screen ?? (await getCachedScreen());
-      return splitBrowserWithDevTools(message.direction, workArea, pushUndoSnapshot);
-    }
     default:
       return null;
   }
@@ -672,23 +770,9 @@ ext.runtime.onInstalled.addListener(() => {
   void initializeStorageDefaults();
 });
 
-// 清理已关闭标签页与窗口的会话缓存，防止长期运行残留
 if (ext.tabs?.onRemoved) {
   ext.tabs.onRemoved.addListener((tabId) => {
     void popAutoZoomOrigin(tabId);
-  });
-}
-
-if (ext.windows?.onFocusChanged) {
-  ext.windows.onFocusChanged.addListener((windowId) => {
-    if (windowId === ext.windows.WINDOW_ID_NONE) return;
-    scheduleDevToolsBroadcast();
-  });
-}
-
-if (ext.tabs?.onActivated) {
-  ext.tabs.onActivated.addListener(() => {
-    scheduleDevToolsBroadcast();
   });
 }
 
@@ -704,7 +788,6 @@ if (ext.windows?.onRemoved) {
         // ignore
       }
     }
-    scheduleDevToolsBroadcast(120);
   });
 }
 
@@ -712,11 +795,7 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendRespons
   if (!message || typeof message !== 'object' || !('type' in message)) {
     return false;
   }
-  if (
-    message.type === 'QUERY_PAGE_METRICS' ||
-    message.type === 'SHOW_TOOLTIP_HINT' ||
-    message.type === 'DEVTOOLS_STATE_UPDATED'
-  ) {
+  if (message.type === 'QUERY_PAGE_METRICS' || message.type === 'SHOW_TOOLTIP_HINT') {
     return false;
   }
   handleMessage(message)
@@ -739,21 +818,8 @@ if (ext.commands?.onCommand) {
         await undoResize();
         return;
       }
-      if (command === 'toggle-devtools-pin') {
-        await toggleDevToolsPin();
-        return;
-      }
-      if (command === 'toggle-devtools-collapse') {
-        await toggleDevToolsCollapse();
-        return;
-      }
-      if (command === 'toggle-devtools-opacity') {
-        await toggleDevToolsOpacity();
-        return;
-      }
-      if (command === 'split-devtools') {
-        const workArea = await getCachedScreen();
-        await splitBrowserWithDevTools('right', workArea, pushUndoSnapshot);
+      if (command === 'center-window') {
+        await centerCurrentWindow();
         return;
       }
       const match = /^apply-preset-(\d+)$/.exec(command);

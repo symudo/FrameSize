@@ -5,7 +5,6 @@ import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons'
 import { loadAppData, savePresets } from '../shared/storage';
 import type {
   CurrentDimensions,
-  DevToolsState,
   Preset,
   ResizeTarget,
   RuntimeMessage,
@@ -16,8 +15,8 @@ import type {
 let presets: Preset[] = [];
 let settings!: Settings;
 let currentDims: CurrentDimensions | null = null;
-let devToolsState: DevToolsState | null = null;
 let customTarget: ResizeTarget = 'viewport';
+let kbdFocusIndex = -1;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let toastTimer: number | null = null;
 
@@ -90,13 +89,16 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   winEl.textContent = `${dims.windowWidth} × ${dims.windowHeight}`;
 
   const bpPill = $<HTMLSpanElement>('bp-pill');
-  const bp = dims.isRestrictedPage ? null : getBreakpointBadge(dims.viewportWidth, settings.breakpointPreset);
+  const bp = dims.isRestrictedPage
+    ? null
+    : getBreakpointBadge(dims.viewportWidth, settings.breakpointPreset);
   bpPill.textContent = bp ?? '';
   bpPill.classList.toggle('hidden', !bp);
 
-  const zoomPill = $<HTMLSpanElement>('zoom-pill');
+  const zoomPill = $<HTMLButtonElement>('zoom-pill');
   const zoomPct = Math.round(dims.zoom * 100);
   zoomPill.textContent = `${zoomPct}%`;
+  zoomPill.title = t('resetZoomTitle');
   zoomPill.classList.toggle('hidden', zoomPct === 100 || dims.isRestrictedPage);
 
   const screenMeta = $<HTMLDivElement>('screen-meta');
@@ -117,11 +119,12 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   banner.classList.toggle('hidden', !dims.isRestrictedPage);
   undoBtn.disabled = !dims.canUndo;
 
-  // 若自定义输入框尚未填值，用当前尺寸预填 placeholder
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
-  const refW = customTarget === 'viewport' ? dims.viewportWidth ?? dims.windowWidth : dims.windowWidth;
-  const refH = customTarget === 'viewport' ? dims.viewportHeight ?? dims.windowHeight : dims.windowHeight;
+  const refW =
+    customTarget === 'viewport' ? dims.viewportWidth ?? dims.windowWidth : dims.windowWidth;
+  const refH =
+    customTarget === 'viewport' ? dims.viewportHeight ?? dims.windowHeight : dims.windowHeight;
   wInput.placeholder = String(refW);
   hInput.placeholder = String(refH);
 
@@ -140,11 +143,14 @@ function renderPresets(): void {
     return;
   }
 
-  for (const preset of presets) {
+  presets.forEach((preset, idx) => {
     const li = document.createElement('li');
     li.className = 'preset-item';
     if (isPresetMatchingCurrent(preset)) {
       li.classList.add('active');
+    }
+    if (idx === kbdFocusIndex) {
+      li.classList.add('kbd-focus');
     }
 
     const iconWrap = document.createElement('span');
@@ -189,11 +195,12 @@ function renderPresets(): void {
 
     li.append(iconWrap, title, right);
     li.addEventListener('click', () => {
+      kbdFocusIndex = idx;
       void applyPreset(preset.id, false);
     });
 
     list.appendChild(li);
-  }
+  });
 }
 
 function showAppliedFeedback(dims: CurrentDimensions): void {
@@ -202,12 +209,6 @@ function showAppliedFeedback(dims: CurrentDimensions): void {
     showToast(`${t('appliedAutoZoomToast')} ${Math.round(dims.zoom * 100)}%`);
   } else {
     showToast(t('appliedToast'));
-  }
-  // 若存在独立 DevTools（例如触发了自动贴边联动并展开了卷帘），同步刷新 DevTools 快捷条状态
-  if (devToolsState?.hasDevTools) {
-    void sendBg<DevToolsState>({ type: 'GET_DEVTOOLS_STATE' })
-      .then((dt) => updateDevToolsUI(dt))
-      .catch(() => {});
   }
 }
 
@@ -237,7 +238,11 @@ function guessIconByWidth(w: number | null): Preset['icon'] {
   return 'desktop';
 }
 
-async function saveNewPreset(width: number | null, height: number | null, target: ResizeTarget): Promise<void> {
+async function saveNewPreset(
+  width: number | null,
+  height: number | null,
+  target: ResizeTarget
+): Promise<void> {
   const newPreset: Preset = {
     id: `p_${Date.now().toString(36)}`,
     title: `${width ?? 'Auto'} × ${height ?? 'Auto'}`,
@@ -255,6 +260,10 @@ async function saveNewPreset(width: number | null, height: number | null, target
 
 function applyStaticLabels(): void {
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
+
+  const btnCenter = $<HTMLButtonElement>('btn-center');
+  setIconContent(btnCenter, createUiIcon('center'));
+  btnCenter.title = t('centerTitle');
 
   const btnRotate = $<HTMLButtonElement>('btn-rotate');
   setIconContent(btnRotate, createUiIcon('rotate'));
@@ -286,65 +295,46 @@ function applyStaticLabels(): void {
   $<HTMLSpanElement>('lbl-w').textContent = t('width');
   $<HTMLSpanElement>('lbl-h').textContent = t('height');
   $<HTMLButtonElement>('btn-apply').textContent = t('apply');
-
-  // DevTools card static icons & labels
-  setIconContent($<HTMLSpanElement>('devtools-icon'), createUiIcon('terminal'));
-  $<HTMLSpanElement>('lbl-devtools').textContent = 'DevTools';
-
-  const btnOpacity = $<HTMLButtonElement>('btn-dt-opacity');
-  setIconContent(btnOpacity, createUiIcon('opacity'));
-  btnOpacity.title = t('devtoolsOpacityTitle');
-
-  const btnSplitR = $<HTMLButtonElement>('btn-dt-split-r');
-  setIconContent(btnSplitR, createUiIcon('splitRight'));
-  btnSplitR.title = t('devtoolsSplitRightTitle');
-
-  const btnSplitB = $<HTMLButtonElement>('btn-dt-split-b');
-  setIconContent(btnSplitB, createUiIcon('splitBottom'));
-  btnSplitB.title = t('devtoolsSplitBottomTitle');
 }
 
-function setPillContent(btn: HTMLButtonElement, icon: SVGSVGElement, label: string): void {
-  const span = document.createElement('span');
-  span.textContent = label;
-  btn.replaceChildren(icon, span);
-}
-
-function updateDevToolsUI(state: DevToolsState): void {
-  devToolsState = state;
-  const card = $<HTMLElement>('devtools-card');
-  const visible = state.hasDevTools || state.helperConnected;
-  card.classList.toggle('hidden', !visible);
-  if (!visible) return;
-
-  const dot = $<HTMLSpanElement>('helper-dot');
-  dot.classList.toggle('online', state.helperConnected);
-  dot.title = state.helperConnected
-    ? `${t('helperConnected')} ${state.helperVersion ? `v${state.helperVersion}` : ''}`.trim()
-    : t('helperDisconnected');
-
-  const pinBtn = $<HTMLButtonElement>('btn-dt-pin');
-  pinBtn.classList.toggle('active', state.pinned);
-  pinBtn.title = t('devtoolsPinTitle');
-  setPillContent(pinBtn, createUiIcon('pin'), state.pinned ? t('devtoolsPinned') : t('devtoolsPin'));
-
-  const collapseBtn = $<HTMLButtonElement>('btn-dt-collapse');
-  collapseBtn.classList.toggle('active', state.collapsed);
-  collapseBtn.title = t('devtoolsCollapseTitle');
-  setPillContent(
-    collapseBtn,
-    createUiIcon(state.collapsed ? 'expand' : 'minimize'),
-    state.collapsed ? t('devtoolsExpand') : t('devtoolsCollapse')
-  );
-
-  const opacityBtn = $<HTMLButtonElement>('btn-dt-opacity');
-  opacityBtn.classList.toggle('active', state.translucent);
-  opacityBtn.title = state.translucent
-    ? `${t('devtoolsOpacityTitle')} (${state.opacity}%)`
-    : t('devtoolsOpacityTitle');
+function bindStepKeys(input: HTMLInputElement): void {
+  input.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (!ev.shiftKey || (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown')) return;
+    ev.preventDefault();
+    const cur = Number(input.value || input.placeholder || 800);
+    const delta = ev.key === 'ArrowUp' ? 10 : -10;
+    const next = Math.max(200, Math.min(9999, Math.round(cur + delta)));
+    input.value = String(next);
+  });
 }
 
 function bindEvents(): void {
+  $<HTMLButtonElement>('btn-center').addEventListener('click', async () => {
+    try {
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'CENTER_WINDOW',
+        screen: getPopupScreenWorkArea(),
+      });
+      updateMetricsUI(dims);
+      showToast(t('centeredToast'));
+    } catch {
+      // ignore
+    }
+  });
+
+  $<HTMLButtonElement>('zoom-pill').addEventListener('click', async () => {
+    try {
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'RESET_ZOOM',
+        screen: getPopupScreenWorkArea(),
+      });
+      updateMetricsUI(dims);
+      showToast(t('zoomResetToast'));
+    } catch {
+      // ignore
+    }
+  });
+
   $<HTMLButtonElement>('btn-rotate').addEventListener('click', async () => {
     try {
       const dims = await sendBg<CurrentDimensions>({
@@ -399,14 +389,54 @@ function bindEvents(): void {
     });
   }
 
+  const wInput = $<HTMLInputElement>('input-width');
+  const hInput = $<HTMLInputElement>('input-height');
+  bindStepKeys(wInput);
+  bindStepKeys(hInput);
+
+  // 键盘流：未聚焦输入框时可用 ↑ / ↓ 选择预设，Enter 应用
+  document.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (presets.length === 0) return;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const activeTag = activeEl?.tagName;
+    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+
+    if (ev.key === 'ArrowDown') {
+      ev.preventDefault();
+      if (activeTag === 'BUTTON') activeEl?.blur();
+      kbdFocusIndex = (kbdFocusIndex + 1) % presets.length;
+      renderPresets();
+      const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
+      item?.scrollIntoView({ block: 'nearest' });
+    } else if (ev.key === 'ArrowUp') {
+      ev.preventDefault();
+      if (activeTag === 'BUTTON') activeEl?.blur();
+      kbdFocusIndex = kbdFocusIndex <= 0 ? presets.length - 1 : kbdFocusIndex - 1;
+      renderPresets();
+      const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
+      item?.scrollIntoView({ block: 'nearest' });
+    } else if (
+      ev.key === 'Enter' &&
+      activeTag !== 'BUTTON' &&
+      kbdFocusIndex >= 0 &&
+      kbdFocusIndex < presets.length
+    ) {
+      ev.preventDefault();
+      void applyPreset(presets[kbdFocusIndex].id, false);
+    }
+  });
+
   const parseCustomInputs = (): { w: number | null; h: number | null } | null => {
-    const wRaw = $<HTMLInputElement>('input-width').value.trim();
-    const hRaw = $<HTMLInputElement>('input-height').value.trim();
+    const wRaw = wInput.value.trim();
+    const hRaw = hInput.value.trim();
     const w = wRaw ? Number(wRaw) : null;
     const h = hRaw ? Number(hRaw) : null;
 
     if (w === null && h === null) return null;
-    if ((w !== null && (!Number.isFinite(w) || w < 200)) || (h !== null && (!Number.isFinite(h) || h < 200))) {
+    if (
+      (w !== null && (!Number.isFinite(w) || w < 200)) ||
+      (h !== null && (!Number.isFinite(h) || h < 200))
+    ) {
       return null;
     }
     return { w: w !== null ? Math.round(w) : null, h: h !== null ? Math.round(h) : null };
@@ -426,7 +456,7 @@ function bindEvents(): void {
           width: parsed.w,
           height: parsed.h,
           target: customTarget,
-          alignment: 'keep',
+          alignment: 'center',
           screen: getPopupScreenWorkArea(),
         },
       });
@@ -448,102 +478,6 @@ function bindEvents(): void {
     }
     await saveNewPreset(parsed.w, parsed.h, customTarget);
   });
-
-  // DevTools Companion controls
-  const openDevToolsOptions = () => {
-    const url = ext.runtime.getURL('options/index.html#devtools');
-    void ext.tabs.create({ url });
-  };
-
-  $<HTMLButtonElement>('btn-dt-pin').addEventListener('click', async () => {
-    try {
-      const res = await sendBg<{ state: DevToolsState; changed: boolean; needsHelper: boolean }>({
-        type: 'TOGGLE_DEVTOOLS_PIN',
-      });
-      updateDevToolsUI(res.state);
-      if (res.needsHelper) {
-        showToast(t('devtoolsHelperNeeded'));
-        openDevToolsOptions();
-      } else if (res.changed) {
-        showToast(res.state.pinned ? t('devtoolsPinnedToast') : t('devtoolsUnpinnedToast'));
-      } else {
-        showToast(t('devtoolsNotFound'));
-      }
-    } catch {
-      showToast(t('devtoolsHelperNeeded'));
-      openDevToolsOptions();
-    }
-  });
-
-  $<HTMLButtonElement>('btn-dt-collapse').addEventListener('click', async () => {
-    try {
-      const res = await sendBg<{
-        state: DevToolsState;
-        changed: boolean;
-        collapsed: boolean;
-      }>({
-        type: 'TOGGLE_DEVTOOLS_COLLAPSE',
-      });
-      updateDevToolsUI(res.state);
-      if (res.changed) {
-        showToast(res.collapsed ? t('devtoolsCollapsedToast') : t('devtoolsExpandedToast'));
-      } else {
-        showToast(t('devtoolsNotFound'));
-      }
-    } catch {
-      // ignore
-    }
-  });
-
-  $<HTMLButtonElement>('btn-dt-opacity').addEventListener('click', async () => {
-    try {
-      const res = await sendBg<{ state: DevToolsState; changed: boolean; needsHelper: boolean }>({
-        type: 'TOGGLE_DEVTOOLS_OPACITY',
-      });
-      updateDevToolsUI(res.state);
-      if (res.needsHelper) {
-        showToast(t('devtoolsHelperNeeded'));
-        openDevToolsOptions();
-      } else if (res.changed) {
-        showToast(
-          res.state.translucent
-            ? `${t('devtoolsOpacityOnToast')} (${res.state.opacity}%)`
-            : t('devtoolsOpacityOffToast')
-        );
-      } else {
-        showToast(t('devtoolsNotFound'));
-      }
-    } catch {
-      showToast(t('devtoolsHelperNeeded'));
-      openDevToolsOptions();
-    }
-  });
-
-  const handleSplit = async (direction: 'right' | 'bottom') => {
-    try {
-      const res = await sendBg<{ applied: boolean; state: DevToolsState }>({
-        type: 'SPLIT_DEVTOOLS',
-        direction,
-        screen: getPopupScreenWorkArea(),
-      });
-      updateDevToolsUI(res.state);
-      if (res.applied) {
-        showToast(t('devtoolsSplitToast'));
-        const dims = await sendBg<CurrentDimensions>({
-          type: 'GET_CURRENT_DIMENSIONS',
-          screen: getPopupScreenWorkArea(),
-        });
-        updateMetricsUI(dims);
-      } else {
-        showToast(t('devtoolsNotFound'));
-      }
-    } catch {
-      // ignore
-    }
-  };
-
-  $<HTMLButtonElement>('btn-dt-split-r').addEventListener('click', () => void handleSplit('right'));
-  $<HTMLButtonElement>('btn-dt-split-b').addEventListener('click', () => void handleSplit('bottom'));
 }
 
 async function init(): Promise<void> {
@@ -556,21 +490,14 @@ async function init(): Promise<void> {
   bindEvents();
   renderPresets();
 
-  const [dimsRes, dtRes] = await Promise.allSettled([
-    sendBg<CurrentDimensions>({
+  try {
+    const dims = await sendBg<CurrentDimensions>({
       type: 'GET_CURRENT_DIMENSIONS',
       screen: getPopupScreenWorkArea(),
-    }),
-    sendBg<DevToolsState>({ type: 'GET_DEVTOOLS_STATE' }),
-  ]);
-
-  if (dimsRes.status === 'fulfilled') {
-    updateMetricsUI(dimsRes.value);
-  }
-  if (dtRes.status === 'fulfilled') {
-    updateDevToolsUI(dtRes.value);
-  } else if (devToolsState) {
-    updateDevToolsUI(devToolsState);
+    });
+    updateMetricsUI(dims);
+  } catch {
+    // ignore
   }
 }
 

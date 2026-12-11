@@ -2,6 +2,22 @@
 
 All notable changes to **FrameSize** are documented in this file.
 
+## [2.0.0] - 2026-12-11
+
+### Fixed
+- **彻底修复 Chrome 159+ 调整窗口尺寸时居中失效、跑到屏幕左上角 `(0, 0)` 的问题**：
+  - Chromium 构建版引入 `system.display` 权限，后台直接从操作系统显示器列表按窗口落点精准匹配所在屏幕真实 `workArea`，彻底摆脱网页 `window.screen` 伪装或滞后导致坐标算错的隐患（Firefox 保持优雅回退并增加工作区合法性校验）。
+  - 退出最大化/全屏态改为轮询等待 `state === 'normal'` 真正落定，消除新版本恢复动画期间坐标被吞掉的时序竞态。
+  - 调整尺寸后新增坐标复验与纯定位补调（`verifyAndCorrectPosition`），若浏览器同帧 resize+move 丢弃坐标导致偏差 `> 4px`，自动按窗口实际尺寸重新居中补齐。
+
+### Removed
+- **彻底移除所有开发者工具（DevTools）相关功能与 Windows Native Helper**：回归轻盈纯粹的窗口/视口尺寸调节核心定位，移除 `native-helper/`、页面悬浮控制栏、`nativeMessaging` / `scripting` / `host_permissions` 等冗余权限与云端 Go 构建流程，扩展体积与运行时开销大幅精简。
+
+### Added
+- **一键居中当前窗口**：Popup 顶部栏新增「居中」快捷按钮，并绑定全局快捷键 `Alt+Shift+C`；旋转窗口时默认同步居中，自定义尺寸提交默认居中对齐。
+- **点击缩放胶囊一键恢复 100%**：当页面处于非 `100%` 缩放时，点击 Popup 顶部的缩放百分比胶囊（如 `86%`）可一键还原 `100%` 缩放。
+- **Popup 键盘流交互**：打开 Popup 后可直接按 `↑ / ↓` 选择预设并按 `Enter` 立即应用；在自定义宽/高输入框支持 `Shift + ↑ / ↓` 以 `10px` 步进微调。
+
 ## [1.4.1] - 2026-11-24
 
 ### Fixed

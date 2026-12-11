@@ -2,20 +2,18 @@ import { describe, expect, it } from 'vitest';
 import {
   computeAutoZoomForViewport,
   computeFrameOverhead,
-  computePairedDevToolsLayout,
-  computeSplitLayout,
   computeTargetWindowSize,
   computeWindowPosition,
   getBreakpointBadge,
+  isValidWorkArea,
   normalizeShortcutFromEvent,
+  resolveDisplayWorkAreaForWindow,
 } from '../src/shared/geometry';
 
 describe('geometry', () => {
   it('computes frame overhead accurately at 100% and zoomed levels', () => {
     expect(computeFrameOverhead(1296, 808, 1280, 720, 1)).toEqual({ dx: 16, dy: 88 });
-    // 页面 125% 缩放时，innerWidth=1024 -> 实际视口 DIP 宽度=1280
     expect(computeFrameOverhead(1296, 808, 1024, 576, 1.25)).toEqual({ dx: 16, dy: 88 });
-    // 负数异常值钳制为 0
     expect(computeFrameOverhead(800, 600, 900, 700, 1)).toEqual({ dx: 0, dy: 0 });
   });
 
@@ -31,22 +29,18 @@ describe('geometry', () => {
       width: 1024,
       height: 768,
     });
-    // 单边留空保持当前值
     expect(computeTargetWindowSize(390, null, 'viewport', cur, overhead)).toEqual({
       width: 406,
       height: 800,
     });
-    // 低于最小值 200 时自动钳制
     expect(computeTargetWindowSize(100, 120, 'window', cur, overhead)).toEqual({
       width: 200,
       height: 200,
     });
-    // 页面 125% 缩放时，要让 CSS Viewport 为 800×600，窗口逻辑尺寸需按 zoom 换算
     expect(computeTargetWindowSize(800, 600, 'viewport', cur, overhead, 1.25)).toEqual({
       width: 1016,
       height: 838,
     });
-    // Window 模式不受页面 zoom 影响
     expect(computeTargetWindowSize(800, 600, 'window', cur, overhead, 1.25)).toEqual({
       width: 800,
       height: 600,
@@ -73,6 +67,56 @@ describe('geometry', () => {
       left: 120,
       top: 80,
     });
+    // 无效或过小的工作区（如伪装/未初始化的 0×0）返回 null 而非错误归零到 (0,0)
+    expect(
+      computeWindowPosition('center', 1000, 700, { availLeft: 0, availTop: 0, availWidth: 0, availHeight: 0 })
+    ).toBeNull();
+  });
+
+  it('resolves exact monitor workArea from chrome.system.display info across multiple screens', () => {
+    const displays = [
+      {
+        isPrimary: true,
+        isEnabled: true,
+        bounds: { left: 0, top: 0, width: 1707, height: 1067 },
+        workArea: { left: 0, top: 0, width: 1707, height: 1020 },
+        displayZoomFactor: 1.5,
+      },
+      {
+        isPrimary: false,
+        isEnabled: true,
+        bounds: { left: 1707, top: 0, width: 2560, height: 1440 },
+        workArea: { left: 1707, top: 0, width: 2560, height: 1392 },
+        displayZoomFactor: 1,
+      },
+    ];
+
+    // 窗口在副屏上
+    const onSecond = resolveDisplayWorkAreaForWindow(displays, {
+      left: 2000,
+      top: 100,
+      width: 1200,
+      height: 800,
+    });
+    expect(onSecond).toEqual({
+      availLeft: 1707,
+      availTop: 0,
+      availWidth: 2560,
+      availHeight: 1392,
+      screenWidth: 2560,
+      screenHeight: 1440,
+      systemDpr: 1,
+    });
+
+    // 窗口跨屏但大部分在主屏
+    const mostlyPrimary = resolveDisplayWorkAreaForWindow(displays, {
+      left: 1000,
+      top: 50,
+      width: 900,
+      height: 700,
+    });
+    expect(mostlyPrimary?.availWidth).toBe(1707);
+    expect(isValidWorkArea(mostlyPrimary ?? undefined)).toBe(true);
   });
 
   it('normalizes keyboard shortcuts safely and ignores bare typing keys', () => {
@@ -104,7 +148,7 @@ describe('geometry', () => {
         metaKey: false,
         altKey: true,
         shiftKey: false,
-        key: '¡', // macOS Option+1 特殊字符
+        key: '¡',
         code: 'Digit1',
       })
     ).toBe('Alt+1');
@@ -121,40 +165,24 @@ describe('geometry', () => {
     ).toBe('Ctrl+Shift+K');
   });
 
-  it('computes non-overlapping split layouts for browser + DevTools', () => {
-    const area = { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040 };
-    const rightSplit = computeSplitLayout(area, 'right', 0.62);
-    expect(rightSplit.main).toEqual({ left: 0, top: 0, width: 1190, height: 1040 });
-    expect(rightSplit.devtools).toEqual({ left: 1190, top: 0, width: 730, height: 1040 });
-    expect(rightSplit.main.width + rightSplit.devtools.width).toBe(1920);
-
-    const bottomSplit = computeSplitLayout(area, 'bottom', 0.6);
-    expect(bottomSplit.main).toEqual({ left: 0, top: 0, width: 1920, height: 624 });
-    expect(bottomSplit.devtools).toEqual({ left: 0, top: 624, width: 1920, height: 416 });
-
-    // 多显示器负偏移 + 极端比例钳制
-    const leftScreen = { availLeft: -1920, availTop: 0, availWidth: 1920, availHeight: 1080 };
-    const clamped = computeSplitLayout(leftScreen, 'right', 0.99);
-    expect(clamped.main.left).toBe(-1920);
-    expect(clamped.main.width).toBe(Math.round(1920 * 0.8));
-    expect(clamped.devtools.left).toBe(-1920 + clamped.main.width);
-  });
-
   it('computes auto-zoom fit for oversized viewports on high-DPI screens', () => {
     const laptop150 = { availLeft: 0, availTop: 0, availWidth: 1707, availHeight: 1020 };
     const overhead = { dx: 16, dy: 88 };
 
-    // 1920×1080 超出 150% 缩放的 2560×1600 屏幕可用逻辑区域 (1691×932)
-    // ratioW = 1691/1920 = 0.8807, ratioH = 932/1080 = 0.8629 -> 0.86
     const fitZoom = computeAutoZoomForViewport(1920, 1080, laptop150, overhead);
     expect(fitZoom).toBe(0.86);
 
-    // 验证乘以 fitZoom 后的窗口尺寸严格不超屏
-    const targetWin = computeTargetWindowSize(1920, 1080, 'viewport', { width: 1200, height: 800 }, overhead, fitZoom!);
+    const targetWin = computeTargetWindowSize(
+      1920,
+      1080,
+      'viewport',
+      { width: 1200, height: 800 },
+      overhead,
+      fitZoom!
+    );
     expect(targetWin.width).toBeLessThanOrEqual(laptop150.availWidth);
     expect(targetWin.height).toBeLessThanOrEqual(laptop150.availHeight);
 
-    // 未超屏（如 1280×720）返回 null
     expect(computeAutoZoomForViewport(1280, 720, laptop150, overhead)).toBeNull();
   });
 
@@ -173,17 +201,5 @@ describe('geometry', () => {
 
     expect(getBreakpointBadge(1280, 'off')).toBeNull();
     expect(getBreakpointBadge(null, 'tailwind')).toBeNull();
-  });
-
-  it('computes paired mobile/tablet + DevTools dock layout and skips when space is too tight', () => {
-    const area = { availLeft: 0, availTop: 0, availWidth: 1707, availHeight: 1020 };
-    const paired = computePairedDevToolsLayout({ width: 409, height: 940 }, area);
-    expect(paired).toEqual({
-      main: { left: 0, top: 40, width: 409, height: 940 },
-      devtools: { left: 409, top: 0, width: 1298, height: 1020 },
-    });
-
-    // 右侧剩余不足 360px 时返回 null，不强行挤压
-    expect(computePairedDevToolsLayout({ width: 1400, height: 900 }, area)).toBeNull();
   });
 });

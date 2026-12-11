@@ -13,11 +13,9 @@ import {
 import type {
   BreakpointPreset,
   DeviceType,
-  DevToolsState,
   LanguageSetting,
   Preset,
   ResizeTarget,
-  RuntimeMessage,
   Settings,
   TooltipDisplayMode,
   TooltipPosition,
@@ -31,7 +29,6 @@ let editingPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let toastTimer: number | null = null;
-let lastHelperState: DevToolsState | null = null;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -88,7 +85,6 @@ function renderI18n(): void {
   }
 
   $<HTMLButtonElement>('nav-presets').textContent = t('navPresets');
-  $<HTMLButtonElement>('nav-devtools').textContent = t('navDevtools');
   $<HTMLButtonElement>('nav-tooltip').textContent = t('navTooltip');
   $<HTMLButtonElement>('nav-general').textContent = t('navGeneral');
   $<HTMLButtonElement>('nav-backup').textContent = t('navBackup');
@@ -97,29 +93,6 @@ function renderI18n(): void {
   $<HTMLParagraphElement>('subtitle-drag').textContent = t('dragToReorder');
   $<HTMLButtonElement>('btn-reset-defaults').textContent = t('resetDefaults');
   $<HTMLButtonElement>('btn-add-preset').textContent = `+ ${t('addPreset')}`;
-
-  // DevTools section
-  $<HTMLHeadingElement>('heading-devtools').textContent = t('devtoolsSectionTitle');
-  $<HTMLButtonElement>('btn-recheck-helper').textContent = t('helperRefresh');
-  $<HTMLDivElement>('lbl-helper-status').textContent = t('helperStatusLabel');
-  $<HTMLDivElement>('lbl-floating-bar').textContent = t('floatingBarLabel');
-  $<HTMLDivElement>('desc-floating-bar').textContent = t('floatingBarDesc');
-  $<HTMLDivElement>('lbl-split-ratio').textContent = t('splitRatioLabel');
-  $<HTMLDivElement>('lbl-dt-opacity').textContent = t('opacityLabel');
-  $<HTMLDivElement>('lbl-auto-dock').textContent = t('autoDockLabel');
-  $<HTMLDivElement>('desc-auto-dock').textContent = t('autoDockDesc');
-  $<HTMLHeadingElement>('lbl-helper-install-title').textContent = t('helperInstallTitle');
-  $<HTMLParagraphElement>('desc-helper-install').textContent = t('helperInstallDesc');
-  $<HTMLSpanElement>('lbl-ext-id').textContent = t('helperExtIdLabel');
-  $<HTMLDivElement>('lbl-helper-cmd').textContent = t('helperCmdLabel');
-  $<HTMLButtonElement>('btn-copy-cmd').textContent = t('copyCmd');
-
-  const extId = ext.runtime?.id ?? '';
-  $<HTMLElement>('val-ext-id').textContent = extId || '(unknown)';
-  $<HTMLElement>('helper-install-cmd').textContent = isFirefox
-    ? '.\\install.ps1'
-    : `.\\install.ps1 -ExtensionId ${extId}`;
-  renderHelperStatus();
 
   // Tooltip section
   $<HTMLHeadingElement>('heading-tooltip').textContent = t('tooltipSectionTitle');
@@ -178,7 +151,6 @@ function renderI18n(): void {
   $<HTMLElement>('shortcuts-url').textContent = getShortcutsPageUrl();
   const openShortcutsBtn = $<HTMLButtonElement>('btn-open-shortcuts');
   openShortcutsBtn.textContent = t('openShortcutsPage');
-  // Firefox 不允许扩展直接 tabs.create('about:addons')，隐藏直达按钮保留复制按钮
   openShortcutsBtn.classList.toggle('hidden', isFirefox);
   $<HTMLButtonElement>('btn-copy-url').textContent = t('copyPath');
 
@@ -271,42 +243,7 @@ function renderIconPicker(): void {
   }
 }
 
-function renderHelperStatus(): void {
-  const pill = $<HTMLSpanElement>('pill-helper-status');
-  const desc = $<HTMLDivElement>('val-helper-status');
-  const connected = Boolean(lastHelperState?.helperConnected);
-  pill.classList.toggle('online', connected);
-  pill.textContent = connected
-    ? `${t('helperConnected')}${lastHelperState?.helperVersion ? ` v${lastHelperState.helperVersion}` : ''}`
-    : t('helperDisconnected');
-  desc.textContent = connected
-    ? (lastHelperState?.hasDevTools ? (lastHelperState.title ?? 'DevTools Ready') : 'dev.framesize.helper')
-    : 'dev.framesize.helper';
-}
-
-async function checkHelperConnection(): Promise<void> {
-  try {
-    const res = (await ext.runtime.sendMessage({
-      type: 'GET_DEVTOOLS_STATE',
-    } satisfies RuntimeMessage)) as { ok: boolean; data?: DevToolsState };
-    if (res?.ok && res.data) {
-      lastHelperState = res.data;
-    }
-  } catch {
-    lastHelperState = null;
-  }
-  renderHelperStatus();
-}
-
 function syncSettingsControls(): void {
-  $<HTMLInputElement>('opt-floating-bar').checked = settings.devtoolsFloatingBar;
-  const splitPct = Math.round(settings.devtoolsSplitRatio * 100);
-  $<HTMLInputElement>('opt-split-ratio').value = String(splitPct);
-  $<HTMLSpanElement>('val-split-ratio').textContent = `${splitPct}%`;
-  $<HTMLInputElement>('opt-dt-opacity').value = String(settings.devtoolsOpacity);
-  $<HTMLSpanElement>('val-dt-opacity').textContent = `${settings.devtoolsOpacity}%`;
-  $<HTMLInputElement>('opt-auto-dock').checked = settings.devtoolsAutoDockCompact;
-
   $<HTMLInputElement>('opt-tooltip-enabled').checked = settings.tooltipEnabled;
   $<HTMLSelectElement>('opt-tooltip-display').value = settings.tooltipDisplay;
   $<HTMLSelectElement>('opt-breakpoint').value = settings.breakpointPreset;
@@ -462,8 +399,10 @@ function openPresetModal(preset?: Preset): void {
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
-  $<HTMLInputElement>('f-width').value = preset?.width !== null && preset?.width !== undefined ? String(preset.width) : '';
-  $<HTMLInputElement>('f-height').value = preset?.height !== null && preset?.height !== undefined ? String(preset.height) : '';
+  $<HTMLInputElement>('f-width').value =
+    preset?.width !== null && preset?.width !== undefined ? String(preset.width) : '';
+  $<HTMLInputElement>('f-height').value =
+    preset?.height !== null && preset?.height !== undefined ? String(preset.height) : '';
   $<HTMLSelectElement>('f-target').value = preset?.target ?? 'viewport';
   $<HTMLSelectElement>('f-alignment').value = preset?.alignment ?? 'center';
   $<HTMLInputElement>('f-left').value = preset?.left !== undefined ? String(preset.left) : '0';
@@ -497,7 +436,6 @@ function activateTab(tabName: string): void {
 }
 
 function bindEvents(): void {
-  // Tabs
   for (const btn of document.querySelectorAll<HTMLButtonElement>('.nav-item')) {
     btn.addEventListener('click', () => {
       const targetTab = btn.dataset.tab;
@@ -507,7 +445,6 @@ function bindEvents(): void {
     });
   }
 
-  // Presets actions
   $<HTMLButtonElement>('btn-add-preset').addEventListener('click', () => openPresetModal());
 
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
@@ -518,7 +455,6 @@ function bindEvents(): void {
     showToast(t('settingsSaved'));
   });
 
-  // Modal controls
   $<HTMLSelectElement>('f-alignment').addEventListener('change', (ev) => {
     const val = (ev.target as HTMLSelectElement).value as WindowAlignment;
     $<HTMLDivElement>('custom-pos-fields').classList.toggle('hidden', val !== 'custom');
@@ -594,50 +530,6 @@ function bindEvents(): void {
     renderPresetTable();
     closePresetModal();
     showToast(t('settingsSaved'));
-  });
-
-  // DevTools helper settings
-  $<HTMLButtonElement>('btn-recheck-helper').addEventListener('click', async () => {
-    await checkHelperConnection();
-    showToast(lastHelperState?.helperConnected ? t('helperConnected') : t('helperDisconnected'));
-  });
-
-  $<HTMLInputElement>('opt-floating-bar').addEventListener('change', async (ev) => {
-    settings.devtoolsFloatingBar = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
-  });
-
-  $<HTMLInputElement>('opt-split-ratio').addEventListener('input', (ev) => {
-    const pct = Number((ev.target as HTMLInputElement).value);
-    settings.devtoolsSplitRatio = Number((pct / 100).toFixed(2));
-    $<HTMLSpanElement>('val-split-ratio').textContent = `${pct}%`;
-  });
-  $<HTMLInputElement>('opt-split-ratio').addEventListener('change', async () => {
-    await persistSettings();
-  });
-
-  $<HTMLInputElement>('opt-dt-opacity').addEventListener('input', (ev) => {
-    const pct = Number((ev.target as HTMLInputElement).value);
-    settings.devtoolsOpacity = pct;
-    $<HTMLSpanElement>('val-dt-opacity').textContent = `${pct}%`;
-  });
-  $<HTMLInputElement>('opt-dt-opacity').addEventListener('change', async () => {
-    await persistSettings();
-  });
-
-  $<HTMLInputElement>('opt-auto-dock').addEventListener('change', async (ev) => {
-    settings.devtoolsAutoDockCompact = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
-  });
-
-  $<HTMLButtonElement>('btn-copy-cmd').addEventListener('click', async () => {
-    const cmd = $<HTMLElement>('helper-install-cmd').textContent ?? '';
-    try {
-      await navigator.clipboard.writeText(cmd);
-      showToast(t('copied'));
-    } catch {
-      // ignore
-    }
   });
 
   // Tooltip settings
@@ -753,7 +645,12 @@ function bindEvents(): void {
       if (mode === 'merge') {
         const existingIds = new Set(presets.map((p) => p.id));
         const appended = imported.presets.map((p) =>
-          existingIds.has(p.id) ? { ...p, id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}` } : p
+          existingIds.has(p.id)
+            ? {
+                ...p,
+                id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+              }
+            : p
         );
         presets = [...presets, ...appended];
       } else {
@@ -790,7 +687,6 @@ async function init(): Promise<void> {
   if (initialHash) {
     activateTab(initialHash);
   }
-  void checkHelperConnection();
 }
 
 void init();

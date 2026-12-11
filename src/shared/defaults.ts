@@ -86,10 +86,6 @@ export const DEFAULT_SETTINGS: Settings = {
   enablePageShortcuts: true,
   autoZoomOversized: true,
   language: 'auto',
-  devtoolsFloatingBar: true,
-  devtoolsSplitRatio: 0.62,
-  devtoolsOpacity: 82,
-  devtoolsAutoDockCompact: true,
 };
 
 export const DEFAULT_OVERHEAD = {
