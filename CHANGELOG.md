@@ -2,6 +2,15 @@
 
 All notable changes to **FrameSize** are documented in this file.
 
+## [2.0.1] - 2026-12-11
+
+### Fixed
+- **修复点击顶部「将当前窗口居中到屏幕」按钮偶发无反应的问题**：
+  - Popup 操作通过 `windows.getCurrent()` 显式锁定所属 `windowId`，后台无 `windowId` 时优先限定 `windowTypes: ['normal']` 并支持页面内快捷键透传 `sender.tab.windowId`，彻底避免找错目标窗口。
+  - 将退出最大化/全屏态的轮询等待上限延长至 `600ms`，并在居中纯定位失败或位置偏差 `> 4px` 时自动回退为带当前宽高的跨浏览器安全定位（兼容 Chrome / Edge / Firefox）。
+  - 移除 Popup 顶部快捷按钮的静默 `catch`，异常时通过底部 Toast 清晰反馈（带溢出截断保护，不撑破弹窗布局）。
+- **设置页预设表单数值校验加固**：新增 `Number.isFinite` 防护，防止异常输入导致宽/高或自定义坐标写入 `NaN`。
+
 ## [2.0.0] - 2026-12-11
 
 ### Fixed

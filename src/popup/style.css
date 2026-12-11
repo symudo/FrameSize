@@ -625,6 +625,9 @@ html, body {
   color: var(--toast-fg);
   font-size: 11.5px;
   font-weight: 500;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;

@@ -490,21 +490,28 @@ function bindEvents(): void {
     const title = $<HTMLInputElement>('f-title').value.trim();
     const wRaw = $<HTMLInputElement>('f-width').value.trim();
     const hRaw = $<HTMLInputElement>('f-height').value.trim();
-    const width = wRaw ? Math.round(Number(wRaw)) : null;
-    const height = hRaw ? Math.round(Number(hRaw)) : null;
+    const wNum = wRaw ? Number(wRaw) : null;
+    const hNum = hRaw ? Number(hRaw) : null;
 
-    if (width === null && height === null) {
+    if (wNum === null && hNum === null) {
       showToast(t('invalidSize'));
       return;
     }
-    if ((width !== null && width < 200) || (height !== null && height < 200)) {
+    if (
+      (wNum !== null && (!Number.isFinite(wNum) || wNum < 200)) ||
+      (hNum !== null && (!Number.isFinite(hNum) || hNum < 200))
+    ) {
       showToast(t('invalidSize'));
       return;
     }
+    const width = wNum !== null ? Math.round(wNum) : null;
+    const height = hNum !== null ? Math.round(hNum) : null;
 
     const alignment = $<HTMLSelectElement>('f-alignment').value as WindowAlignment;
-    const leftVal = $<HTMLInputElement>('f-left').value.trim();
-    const topVal = $<HTMLInputElement>('f-top').value.trim();
+    const leftRaw = $<HTMLInputElement>('f-left').value.trim();
+    const topRaw = $<HTMLInputElement>('f-top').value.trim();
+    const leftNum = leftRaw ? Number(leftRaw) : NaN;
+    const topNum = topRaw ? Number(topRaw) : NaN;
     const shortcut = $<HTMLInputElement>('f-shortcut').value.trim() || undefined;
 
     const item: Preset = {
@@ -515,8 +522,8 @@ function bindEvents(): void {
       target: $<HTMLSelectElement>('f-target').value as ResizeTarget,
       icon: selectedIcon,
       alignment,
-      left: alignment === 'custom' && leftVal ? Math.round(Number(leftVal)) : undefined,
-      top: alignment === 'custom' && topVal ? Math.round(Number(topVal)) : undefined,
+      left: alignment === 'custom' && Number.isFinite(leftNum) ? Math.round(leftNum) : undefined,
+      top: alignment === 'custom' && Number.isFinite(topNum) ? Math.round(topNum) : undefined,
       shortcut,
     };
 

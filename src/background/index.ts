@@ -30,10 +30,28 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function getActiveWindowAndTab(): Promise<{
+async function getActiveWindowAndTab(windowId?: number): Promise<{
   win: chrome.windows.Window;
   tab: chrome.tabs.Tab | null;
 }> {
+  if (typeof windowId === 'number' && windowId >= 0) {
+    try {
+      const win = await ext.windows.get(windowId, { populate: true });
+      const tab = win.tabs?.find((t) => t.active) ?? null;
+      return { win, tab };
+    } catch {
+      // 指定窗口已关闭时回退到最近聚焦窗口
+    }
+  }
+  try {
+    const win = await ext.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    if (win?.id !== undefined) {
+      const tab = win.tabs?.find((t) => t.active) ?? null;
+      return { win, tab };
+    }
+  } catch {
+    // 某些环境若无普通窗口则不限 windowTypes 兜底
+  }
   const win = await ext.windows.getLastFocused({ populate: true });
   const tab = win.tabs?.find((t) => t.active) ?? null;
   return { win, tab };
@@ -301,7 +319,7 @@ async function ensureNormalWindowState(win: chrome.windows.Window): Promise<void
     return;
   }
   await ext.windows.update(win.id, { state: 'normal' });
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 20; i++) {
     await sleep(30);
     try {
       const check = await ext.windows.get(win.id);
@@ -350,6 +368,20 @@ async function verifyAndCorrectPosition(
       left: expectedPos.left,
       top: expectedPos.top,
     });
+    await sleep(35);
+    const recheck = await ext.windows.get(windowId);
+    const rdx = Math.abs((recheck.left ?? 0) - expectedPos.left);
+    const rdy = Math.abs((recheck.top ?? 0) - expectedPos.top);
+    if ((rdx > 4 || rdy > 4) && recheck.width && recheck.height) {
+      actualWin = await ext.windows.update(windowId, {
+        left: expectedPos.left,
+        top: expectedPos.top,
+        width: recheck.width,
+        height: recheck.height,
+      });
+    } else {
+      actualWin = recheck;
+    }
   }
   return actualWin;
 }
@@ -373,9 +405,10 @@ async function notifyTooltip(
 
 async function getCurrentDimensions(
   hintScreen?: ScreenWorkArea,
-  autoZoomApplied = false
+  autoZoomApplied = false,
+  windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab();
+  const { win, tab } = await getActiveWindowAndTab(windowId);
   const [metrics, zoom, canUndo] = await Promise.all([
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
@@ -413,7 +446,7 @@ async function getCurrentDimensions(
 }
 
 async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab();
+  const { win, tab } = await getActiveWindowAndTab(payload.windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -624,11 +657,14 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
   updatedWin = await verifyAndCorrectPosition(win.id, payload.alignment, workArea, customPos);
 
   await notifyTooltip(tab?.id, updatedWin.width, updatedWin.height);
-  return getCurrentDimensions(workArea, autoZoomApplied);
+  return getCurrentDimensions(workArea, autoZoomApplied, win.id);
 }
 
-async function rotateCurrentWindow(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
-  const current = await getCurrentDimensions(hintScreen);
+async function rotateCurrentWindow(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const current = await getCurrentDimensions(hintScreen, false, windowId);
   if (current.viewportWidth && current.viewportHeight) {
     return applyResize({
       width: current.viewportHeight,
@@ -636,6 +672,7 @@ async function rotateCurrentWindow(hintScreen?: ScreenWorkArea): Promise<Current
       target: 'viewport',
       alignment: 'center',
       screen: hintScreen,
+      windowId: current.windowId >= 0 ? current.windowId : windowId,
     });
   }
   return applyResize({
@@ -644,11 +681,15 @@ async function rotateCurrentWindow(hintScreen?: ScreenWorkArea): Promise<Current
     target: 'window',
     alignment: 'center',
     screen: hintScreen,
+    windowId: current.windowId >= 0 ? current.windowId : windowId,
   });
 }
 
-async function centerCurrentWindow(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab();
+async function centerCurrentWindow(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -661,30 +702,45 @@ async function centerCurrentWindow(hintScreen?: ScreenWorkArea): Promise<Current
   const cur = await ext.windows.get(win.id);
   const pos = computeWindowPosition('center', cur.width ?? 1280, cur.height ?? 800, workArea);
   if (pos) {
-    await ext.windows.update(win.id, { left: pos.left, top: pos.top });
+    try {
+      await ext.windows.update(win.id, { left: pos.left, top: pos.top });
+    } catch {
+      if (cur.state && cur.state !== 'normal') {
+        await ensureNormalWindowState(cur);
+      }
+      await ext.windows.update(win.id, {
+        left: pos.left,
+        top: pos.top,
+        width: cur.width,
+        height: cur.height,
+      });
+    }
     await verifyAndCorrectPosition(win.id, 'center', workArea, {});
   }
-  return getCurrentDimensions(workArea);
+  return getCurrentDimensions(workArea, false, win.id);
 }
 
-async function resetCurrentTabZoom(hintScreen?: ScreenWorkArea): Promise<CurrentDimensions> {
-  const { tab } = await getActiveWindowAndTab();
+async function resetCurrentTabZoom(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
   if (tab?.id !== undefined) {
     await setTabZoomSafe(tab.id, 1);
     await popAutoZoomOrigin(tab.id);
     await sleep(40);
   }
-  return getCurrentDimensions(hintScreen);
+  return getCurrentDimensions(hintScreen, false, win.id);
 }
 
-async function undoResize(): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab();
+async function undoResize(windowId?: number): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
   const snapshot = await popUndoSnapshot(win.id);
   if (!snapshot) {
-    return getCurrentDimensions();
+    return getCurrentDimensions(undefined, false, win.id);
   }
 
   if (snapshot.tabId !== undefined && typeof snapshot.zoom === 'number') {
@@ -708,23 +764,24 @@ async function undoResize(): Promise<CurrentDimensions> {
     });
     await notifyTooltip(tab?.id, updated.width, updated.height);
   }
-  return getCurrentDimensions();
+  return getCurrentDimensions(undefined, false, win.id);
 }
 
-async function maximizeWindow(): Promise<CurrentDimensions> {
-  const { win } = await getActiveWindowAndTab();
+async function maximizeWindow(windowId?: number): Promise<CurrentDimensions> {
+  const { win } = await getActiveWindowAndTab(windowId);
   if (win.id === undefined) throw new Error('No active browser window');
   await pushUndoSnapshot(win);
   const nextState: chrome.windows.windowStateEnum =
     win.state === 'maximized' ? 'normal' : 'maximized';
   await ext.windows.update(win.id, { state: nextState });
-  return getCurrentDimensions();
+  return getCurrentDimensions(undefined, false, win.id);
 }
 
 async function applyPresetById(
   presetId: string,
   screen?: ScreenWorkArea,
-  popOut?: boolean
+  popOut?: boolean,
+  windowId?: number
 ): Promise<CurrentDimensions> {
   const { presets } = await loadAppData();
   const preset = presets.find((p) => p.id === presetId);
@@ -740,27 +797,39 @@ async function applyPresetById(
     top: preset.top,
     screen,
     popOut,
+    windowId,
   });
 }
 
-async function handleMessage(message: RuntimeMessage): Promise<unknown> {
+async function handleMessage(
+  message: RuntimeMessage,
+  senderWindowId?: number
+): Promise<unknown> {
   switch (message.type) {
     case 'GET_CURRENT_DIMENSIONS':
-      return getCurrentDimensions(message.screen);
+      return getCurrentDimensions(message.screen, false, message.windowId ?? senderWindowId);
     case 'APPLY_RESIZE':
-      return applyResize(message.payload);
+      return applyResize({
+        ...message.payload,
+        windowId: message.payload.windowId ?? senderWindowId,
+      });
     case 'APPLY_PRESET':
-      return applyPresetById(message.presetId, message.screen, message.popOut);
+      return applyPresetById(
+        message.presetId,
+        message.screen,
+        message.popOut,
+        message.windowId ?? senderWindowId
+      );
     case 'ROTATE_WINDOW':
-      return rotateCurrentWindow(message.screen);
+      return rotateCurrentWindow(message.screen, message.windowId ?? senderWindowId);
     case 'CENTER_WINDOW':
-      return centerCurrentWindow(message.screen);
+      return centerCurrentWindow(message.screen, message.windowId ?? senderWindowId);
     case 'RESET_ZOOM':
-      return resetCurrentTabZoom(message.screen);
+      return resetCurrentTabZoom(message.screen, message.windowId ?? senderWindowId);
     case 'UNDO_RESIZE':
-      return undoResize();
+      return undoResize(message.windowId ?? senderWindowId);
     case 'MAXIMIZE_WINDOW':
-      return maximizeWindow();
+      return maximizeWindow(message.windowId ?? senderWindowId);
     default:
       return null;
   }
@@ -791,14 +860,14 @@ if (ext.windows?.onRemoved) {
   });
 }
 
-ext.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
   if (!message || typeof message !== 'object' || !('type' in message)) {
     return false;
   }
   if (message.type === 'QUERY_PAGE_METRICS' || message.type === 'SHOW_TOOLTIP_HINT') {
     return false;
   }
-  handleMessage(message)
+  handleMessage(message, sender?.tab?.windowId)
     .then((data) => sendResponse({ ok: true, data }))
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);

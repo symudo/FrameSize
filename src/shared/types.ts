@@ -113,6 +113,7 @@ export interface ResizePayload {
   top?: number;
   screen?: ScreenWorkArea;
   popOut?: boolean;
+  windowId?: number;
 }
 
 export interface ExportBundle {
@@ -123,13 +124,19 @@ export interface ExportBundle {
 }
 
 export type RuntimeMessage =
-  | { type: 'GET_CURRENT_DIMENSIONS'; screen?: ScreenWorkArea }
+  | { type: 'GET_CURRENT_DIMENSIONS'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'APPLY_RESIZE'; payload: ResizePayload }
-  | { type: 'APPLY_PRESET'; presetId: string; screen?: ScreenWorkArea; popOut?: boolean }
-  | { type: 'ROTATE_WINDOW'; screen?: ScreenWorkArea }
-  | { type: 'CENTER_WINDOW'; screen?: ScreenWorkArea }
-  | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea }
-  | { type: 'UNDO_RESIZE' }
-  | { type: 'MAXIMIZE_WINDOW' }
+  | {
+      type: 'APPLY_PRESET';
+      presetId: string;
+      screen?: ScreenWorkArea;
+      popOut?: boolean;
+      windowId?: number;
+    }
+  | { type: 'ROTATE_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'CENTER_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'UNDO_RESIZE'; windowId?: number }
+  | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
   | { type: 'QUERY_PAGE_METRICS' }
   | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number };
