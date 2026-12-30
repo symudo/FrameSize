@@ -78,6 +78,25 @@ html, body {
   padding: 10px 12px;
 }
 
+.main-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 8px;
+}
+
+.icon-btn:focus-visible,
+.zoom-pill:focus-visible,
+.preset-apply-btn:focus-visible,
+.popout-btn:focus-visible,
+.seg-btn:focus-visible,
+.btn-secondary:focus-visible,
+.btn-primary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* Header */
 .header {
   display: flex;
@@ -320,30 +339,46 @@ html, body {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 2px;
   height: 34px;
-  padding: 0 8px;
+  padding: 0 4px 0 0;
   border-radius: 9px;
   background: var(--surface);
   border: 1px solid var(--border);
-  cursor: pointer;
   flex-shrink: 0;
   transition: background 130ms ease, border-color 130ms ease, transform 120ms ease;
 }
 
 .preset-item:hover,
-.preset-item.kbd-focus {
+.preset-item:focus-within {
   background: var(--surface-hover);
   border-color: var(--border-strong);
-}
-
-.preset-item.kbd-focus {
-  box-shadow: 0 0 0 2px var(--accent-ring);
 }
 
 .preset-item.active {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+
+.preset-apply-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.preset-apply-btn:focus-visible {
+  outline-offset: -2px;
 }
 
 .preset-icon {
@@ -428,8 +463,11 @@ html, body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  min-width: 24px;
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
   border: none;
   border-radius: 5px;
   background: transparent;
@@ -440,8 +478,13 @@ html, body {
 }
 
 .preset-item:hover .popout-btn,
+.preset-item:focus-within .popout-btn,
 .popout-btn:focus-visible {
   opacity: 1;
+}
+
+.popout-btn:focus-visible {
+  outline-offset: -1px;
 }
 
 .popout-btn:hover {

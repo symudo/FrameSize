@@ -11,7 +11,7 @@
     <header class="header">
       <div class="brand">
         <span class="brand-icon" id="brand-icon"></span>
-        <span class="brand-name">FrameSize</span>
+        <h1 class="brand-name">FrameSize</h1>
       </div>
       <div class="header-actions">
         <button class="icon-btn" id="btn-center" type="button"></button>
@@ -23,60 +23,62 @@
       </div>
     </header>
 
-    <section class="metrics-card">
-      <div class="metrics-grid">
-        <div class="metric">
-          <div class="metric-label-row">
-            <span class="metric-label" id="lbl-viewport">Viewport</span>
-            <span class="bp-pill hidden" id="bp-pill">lg</span>
-            <button type="button" class="zoom-pill hidden" id="zoom-pill">100%</button>
+    <main class="main-content">
+      <section class="metrics-card">
+        <div class="metrics-grid">
+          <div class="metric">
+            <div class="metric-label-row">
+              <span class="metric-label" id="lbl-viewport">Viewport</span>
+              <span class="bp-pill hidden" id="bp-pill">lg</span>
+              <button type="button" class="zoom-pill hidden" id="zoom-pill">100%</button>
+            </div>
+            <span class="metric-value primary" id="val-viewport">-- × --</span>
           </div>
-          <span class="metric-value primary" id="val-viewport">-- × --</span>
-        </div>
-        <div class="metric-divider"></div>
-        <div class="metric">
-          <span class="metric-label" id="lbl-window">Window</span>
-          <span class="metric-value" id="val-window">-- × --</span>
-        </div>
-      </div>
-      <div class="screen-meta hidden" id="screen-meta"></div>
-    </section>
-
-    <div class="restricted-banner hidden" id="restricted-banner"></div>
-
-    <section class="presets-section">
-      <div class="section-head">
-        <span class="section-title" id="lbl-presets">Presets</span>
-      </div>
-      <ul class="preset-list" id="preset-list"></ul>
-    </section>
-
-    <section class="custom-panel">
-      <form class="custom-form" id="custom-form" novalidate>
-        <div class="dim-inputs">
-          <label class="input-chip">
-            <span id="lbl-w">W</span>
-            <input type="number" id="input-width" min="200" max="9999" placeholder="1280" />
-          </label>
-          <span class="dim-x">×</span>
-          <label class="input-chip">
-            <span id="lbl-h">H</span>
-            <input type="number" id="input-height" min="200" max="9999" placeholder="720" />
-          </label>
-        </div>
-
-        <div class="custom-controls">
-          <div class="segmented" role="group">
-            <button type="button" class="seg-btn active" data-target="viewport" id="seg-viewport">VP</button>
-            <button type="button" class="seg-btn" data-target="window" id="seg-window">WIN</button>
+          <div class="metric-divider"></div>
+          <div class="metric">
+            <span class="metric-label" id="lbl-window">Window</span>
+            <span class="metric-value" id="val-window">-- × --</span>
           </div>
-          <button type="button" class="btn-secondary icon-only" id="btn-save-custom"></button>
-          <button type="submit" class="btn-primary" id="btn-apply">Apply</button>
         </div>
-      </form>
-    </section>
+        <div class="screen-meta hidden" id="screen-meta"></div>
+      </section>
 
-    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+      <div class="restricted-banner hidden" id="restricted-banner"></div>
+
+      <section class="presets-section">
+        <div class="section-head">
+          <h2 class="section-title" id="lbl-presets">Presets</h2>
+        </div>
+        <ul class="preset-list" id="preset-list"></ul>
+      </section>
+
+      <section class="custom-panel">
+        <form class="custom-form" id="custom-form" novalidate>
+          <div class="dim-inputs">
+            <label class="input-chip">
+              <span id="lbl-w">W</span>
+              <input type="number" id="input-width" min="200" max="9999" placeholder="1280" />
+            </label>
+            <span class="dim-x">×</span>
+            <label class="input-chip">
+              <span id="lbl-h">H</span>
+              <input type="number" id="input-height" min="200" max="9999" placeholder="720" />
+            </label>
+          </div>
+
+          <div class="custom-controls">
+            <div class="segmented" id="seg-target-group" role="group" aria-label="Target">
+              <button type="button" class="seg-btn active" data-target="viewport" id="seg-viewport" aria-pressed="true">VP</button>
+              <button type="button" class="seg-btn" data-target="window" id="seg-window" aria-pressed="false">WIN</button>
+            </div>
+            <button type="button" class="btn-secondary icon-only" id="btn-save-custom"></button>
+            <button type="submit" class="btn-primary" id="btn-apply">Apply</button>
+          </div>
+        </form>
+      </section>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </main>
   </div>
   <script src="index.js"></script>
 </body>
