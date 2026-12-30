@@ -14,6 +14,7 @@ import type {
 
 let presets: Preset[] = [];
 let settings!: Settings;
+let syncPaused = false;
 let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let kbdFocusIndex = -1;
@@ -263,6 +264,12 @@ function guessIconByWidth(w: number | null): Preset['icon'] {
   return 'desktop';
 }
 
+function renderSyncPausedIndicator(): void {
+  const banner = $<HTMLButtonElement>('sync-paused-banner');
+  banner.textContent = t('popupSyncPaused');
+  banner.classList.toggle('hidden', !syncPaused);
+}
+
 async function saveNewPreset(
   width: number | null,
   height: number | null,
@@ -278,9 +285,16 @@ async function saveNewPreset(
     alignment: 'center',
   };
   presets = [...presets, newPreset];
-  await savePresets(presets);
+  const res = await savePresets(presets);
   renderPresets();
-  showToast(t('savedToast'));
+  if (res.usedFallback) {
+    settings.syncEnabled = false;
+    syncPaused = true;
+    renderSyncPausedIndicator();
+    showToast(t('syncFallbackNotice'));
+  } else {
+    showToast(t('savedToast'));
+  }
 }
 
 function applyStaticLabels(): void {
@@ -412,6 +426,10 @@ function bindEvents(): void {
     void ext.runtime.openOptionsPage();
   });
 
+  $<HTMLButtonElement>('sync-paused-banner').addEventListener('click', () => {
+    void ext.runtime.openOptionsPage();
+  });
+
   for (const segBtn of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
     segBtn.addEventListener('click', () => {
       customTarget = (segBtn.dataset.target as ResizeTarget) || 'viewport';
@@ -519,9 +537,11 @@ async function init(): Promise<void> {
   const data = await loadAppData();
   presets = data.presets;
   settings = data.settings;
+  syncPaused = data.syncPaused;
   t = createTranslator(settings.language);
 
   applyStaticLabels();
+  renderSyncPausedIndicator();
   bindEvents();
   renderPresets();
 

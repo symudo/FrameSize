@@ -7,8 +7,10 @@ import {
   buildExportBundle,
   loadAppData,
   parseImportedConfig,
+  retryCloudSync,
   savePresets,
   saveSettings,
+  STORAGE_KEYS,
 } from '../shared/storage';
 import type {
   BreakpointPreset,
@@ -24,23 +26,79 @@ import type {
 
 let presets: Preset[] = [];
 let settings!: Settings;
+let syncPaused = false;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let editingPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let toastTimer: number | null = null;
+let activeToastAction: (() => void | Promise<void>) | null = null;
+
+interface ToastOptions {
+  actionLabel?: string;
+  onAction?: () => void | Promise<void>;
+  duration?: number;
+}
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
-function showToast(text: string): void {
+function hideToast(): void {
   const el = $<HTMLDivElement>('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el.classList.remove('show');
+  el.classList.remove('show', 'actionable');
+  activeToastAction = null;
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
     toastTimer = null;
-  }, 2400);
+  }
+  const btn = el.querySelector<HTMLButtonElement>('.toast-action');
+  if (btn) btn.remove();
+}
+
+function showToast(text: string, options?: ToastOptions): void {
+  const el = $<HTMLDivElement>('toast');
+  if (toastTimer !== null) {
+    window.clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  activeToastAction = null;
+  el.textContent = '';
+
+  const msg = document.createElement('span');
+  msg.className = 'toast-message';
+  msg.textContent = text;
+  el.appendChild(msg);
+
+  const hasAction = Boolean(options?.actionLabel && options?.onAction);
+  if (hasAction && options?.actionLabel && options?.onAction) {
+    const callback = options.onAction;
+    activeToastAction = callback;
+    const actionBtn = document.createElement('button');
+    actionBtn.type = 'button';
+    actionBtn.className = 'toast-action';
+    actionBtn.textContent = options.actionLabel;
+    actionBtn.addEventListener('click', () => {
+      if (activeToastAction !== callback) return;
+      hideToast();
+      void callback();
+    });
+    el.appendChild(actionBtn);
+    el.classList.add('actionable');
+  } else {
+    el.classList.remove('actionable');
+  }
+
+  el.classList.add('show');
+  const duration = options?.duration ?? (hasAction ? 6000 : 2400);
+  toastTimer = window.setTimeout(() => {
+    hideToast();
+  }, duration);
+}
+
+function renderSyncPausedBanner(): void {
+  const banner = $<HTMLDivElement>('sync-paused-banner');
+  $<HTMLSpanElement>('sync-paused-text').textContent = t('syncPausedBanner');
+  $<HTMLButtonElement>('btn-retry-sync').textContent = t('syncRetryBtn');
+  banner.classList.toggle('hidden', !syncPaused);
 }
 
 function getAlignmentLabel(a: WindowAlignment): string {
@@ -216,6 +274,7 @@ function renderI18n(): void {
   );
 
   renderIconPicker();
+  renderSyncPausedBanner();
 }
 
 function renderIconPicker(): void {
@@ -262,25 +321,99 @@ function syncSettingsControls(): void {
   }
 }
 
-async function persistPresets(): Promise<void> {
+async function persistPresets(): Promise<{ usedFallback: boolean }> {
   const res = await savePresets(presets);
   if (res.usedFallback) {
+    settings.syncEnabled = false;
+    syncPaused = true;
+    syncSettingsControls();
+    renderSyncPausedBanner();
     showToast(t('syncFallbackNotice'));
   }
+  return res;
 }
 
-async function persistSettings(showMsg = true): Promise<void> {
-  const res = await saveSettings(settings);
+async function persistSettings(
+  showMsg = true,
+  options?: { clearSyncPaused?: boolean }
+): Promise<{ usedFallback: boolean }> {
+  const res = await saveSettings(settings, options);
   if (res.usedFallback) {
+    settings.syncEnabled = false;
+    syncPaused = true;
+    syncSettingsControls();
+    renderSyncPausedBanner();
     showToast(t('syncFallbackNotice'));
-  } else if (showMsg) {
-    showToast(t('settingsSaved'));
+  } else {
+    if (settings.syncEnabled || options?.clearSyncPaused) {
+      syncPaused = false;
+      renderSyncPausedBanner();
+    }
+    if (showMsg) {
+      showToast(t('settingsSaved'));
+    }
+  }
+  return res;
+}
+
+async function resetPresetsToDefaults(): Promise<void> {
+  const previousPresets = presets.map((p) => ({ ...p }));
+  presets = DEFAULT_PRESETS.map((p) => ({ ...p }));
+  const res = await persistPresets();
+  renderPresetTable();
+  if (!res.usedFallback) {
+    showToast(t('defaultsResetToast'), {
+      actionLabel: t('undo'),
+      onAction: async () => {
+        presets = previousPresets.map((p) => ({ ...p }));
+        const undoRes = await persistPresets();
+        renderPresetTable();
+        if (!undoRes.usedFallback) {
+          showToast(t('presetRestoredToast'));
+        }
+      },
+    });
   }
 }
 
 function renderPresetTable(): void {
   const list = $<HTMLUListElement>('preset-table');
   list.textContent = '';
+
+  if (presets.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+
+    const title = document.createElement('div');
+    title.className = 'empty-state-title';
+    title.textContent = t('emptyPresetsTitle');
+
+    const desc = document.createElement('p');
+    desc.className = 'empty-state-desc';
+    desc.textContent = t('emptyPresetsDesc');
+
+    const actions = document.createElement('div');
+    actions.className = 'empty-state-actions';
+
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn-primary';
+    addBtn.textContent = `+ ${t('addPreset')}`;
+    addBtn.addEventListener('click', () => openPresetModal());
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn-secondary';
+    resetBtn.textContent = t('resetDefaults');
+    resetBtn.addEventListener('click', () => {
+      void resetPresetsToDefaults();
+    });
+
+    actions.append(addBtn, resetBtn);
+    empty.append(title, desc, actions);
+    list.appendChild(empty);
+    return;
+  }
 
   for (const preset of presets) {
     const li = document.createElement('li');
@@ -383,9 +516,29 @@ function renderPresetTable(): void {
     delBtn.title = t('delete');
     setIconContent(delBtn, createUiIcon('trash'));
     delBtn.addEventListener('click', async () => {
+      const deletedIndex = presets.findIndex((p) => p.id === preset.id);
+      if (deletedIndex < 0) return;
+      const deletedPreset: Preset = { ...presets[deletedIndex] };
       presets = presets.filter((p) => p.id !== preset.id);
-      await persistPresets();
+      const res = await persistPresets();
       renderPresetTable();
+      if (!res.usedFallback) {
+        const message = t('presetDeletedToast').replace('{title}', deletedPreset.title);
+        showToast(message, {
+          actionLabel: t('undo'),
+          onAction: async () => {
+            if (presets.some((p) => p.id === deletedPreset.id)) return;
+            const restored = [...presets];
+            restored.splice(Math.min(deletedIndex, restored.length), 0, deletedPreset);
+            presets = restored;
+            const undoRes = await persistPresets();
+            renderPresetTable();
+            if (!undoRes.usedFallback) {
+              showToast(t('presetRestoredToast'));
+            }
+          },
+        });
+      }
     });
 
     actions.append(editBtn, delBtn);
@@ -445,14 +598,33 @@ function bindEvents(): void {
     });
   }
 
+  $<HTMLButtonElement>('btn-retry-sync').addEventListener('click', async () => {
+    const retryBtn = $<HTMLButtonElement>('btn-retry-sync');
+    retryBtn.disabled = true;
+    try {
+      const res = await retryCloudSync(presets, settings);
+      if (res.ok) {
+        settings.syncEnabled = true;
+        syncPaused = false;
+        syncSettingsControls();
+        renderSyncPausedBanner();
+        showToast(t('syncRetrySuccess'));
+      } else {
+        settings.syncEnabled = false;
+        syncPaused = true;
+        syncSettingsControls();
+        renderSyncPausedBanner();
+        showToast(t('syncRetryFailed'));
+      }
+    } finally {
+      retryBtn.disabled = false;
+    }
+  });
+
   $<HTMLButtonElement>('btn-add-preset').addEventListener('click', () => openPresetModal());
 
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
-    if (!window.confirm(t('resetDefaultsConfirm'))) return;
-    presets = DEFAULT_PRESETS.map((p) => ({ ...p }));
-    await persistPresets();
-    renderPresetTable();
-    showToast(t('settingsSaved'));
+    await resetPresetsToDefaults();
   });
 
   $<HTMLSelectElement>('f-alignment').addEventListener('change', (ev) => {
@@ -533,10 +705,12 @@ function bindEvents(): void {
       presets = [...presets, item];
     }
 
-    await persistPresets();
+    const res = await persistPresets();
     renderPresetTable();
     closePresetModal();
-    showToast(t('settingsSaved'));
+    if (!res.usedFallback) {
+      showToast(t('settingsSaved'));
+    }
   });
 
   // Tooltip settings
@@ -580,10 +754,29 @@ function bindEvents(): void {
   });
 
   $<HTMLInputElement>('opt-sync-enabled').addEventListener('change', async (ev) => {
-    settings.syncEnabled = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
-    if (settings.syncEnabled) {
-      await persistPresets();
+    const wantsSync = (ev.target as HTMLInputElement).checked;
+    if (wantsSync) {
+      const res = await retryCloudSync(presets, settings);
+      if (res.ok) {
+        settings.syncEnabled = true;
+        syncPaused = false;
+        syncSettingsControls();
+        renderSyncPausedBanner();
+        showToast(t('settingsSaved'));
+      } else {
+        settings.syncEnabled = false;
+        syncPaused = true;
+        await ext.storage.local.set({
+          [STORAGE_KEYS.SYNC_PREF]: false,
+          [STORAGE_KEYS.SYNC_PAUSED]: true,
+        });
+        syncSettingsControls();
+        renderSyncPausedBanner();
+        showToast(t('syncFallbackNotice'));
+      }
+    } else {
+      settings.syncEnabled = false;
+      await persistSettings(true, { clearSyncPaused: true });
     }
   });
 
@@ -647,7 +840,11 @@ function bindEvents(): void {
       const imported = parseImportedConfig(text);
       const mode =
         document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
-        'replace';
+        'merge';
+
+      const prevPresets = presets.map((p) => ({ ...p }));
+      const prevSettings: Settings = { ...settings };
+      let settingsFallback = false;
 
       if (mode === 'merge') {
         const existingIds = new Set(presets.map((p) => p.id));
@@ -665,17 +862,50 @@ function bindEvents(): void {
         if (imported.settings) {
           settings = imported.settings;
           t = createTranslator(settings.language);
-          await persistSettings(false);
+          const sRes = await persistSettings(false);
+          settingsFallback = sRes.usedFallback;
         }
       }
 
-      await persistPresets();
+      const presetsRes = await persistPresets();
+      const usedFallback = settingsFallback || presetsRes.usedFallback;
       renderI18n();
       syncSettingsControls();
       renderPresetTable();
-      showToast(t('importSuccess'));
-    } catch {
-      showToast(t('importError'));
+
+      if (!usedFallback) {
+        if (mode === 'replace') {
+          showToast(t('importSuccess'), {
+            actionLabel: t('undo'),
+            onAction: async () => {
+              presets = prevPresets.map((p) => ({ ...p }));
+              settings = { ...prevSettings };
+              t = createTranslator(settings.language);
+              const restoreSettingsRes = await persistSettings(false);
+              const restorePresetsRes = await persistPresets();
+              renderI18n();
+              syncSettingsControls();
+              renderPresetTable();
+              if (!restoreSettingsRes.usedFallback && !restorePresetsRes.usedFallback) {
+                showToast(t('importUndoneToast'));
+              }
+            },
+          });
+        } else {
+          showToast(t('importSuccess'));
+        }
+      }
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'INVALID_JSON') {
+        showToast(t('importErrorInvalidJson'));
+      } else if (code === 'INVALID_SCHEMA') {
+        showToast(t('importErrorInvalidSchema'));
+      } else if (code === 'EMPTY_PRESETS') {
+        showToast(t('importErrorEmptyPresets'));
+      } else {
+        showToast(t('importError'));
+      }
     }
   });
 }
@@ -684,6 +914,7 @@ async function init(): Promise<void> {
   const data = await loadAppData();
   presets = data.presets;
   settings = data.settings;
+  syncPaused = data.syncPaused;
   t = createTranslator(settings.language);
 
   renderI18n();

@@ -266,6 +266,31 @@ html, body {
   flex-shrink: 0;
 }
 
+.sync-paused-banner {
+  width: 100%;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 11px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: filter 130ms ease, border-color 130ms ease;
+}
+
+.sync-paused-banner:hover {
+  filter: brightness(0.96);
+  border-color: currentColor;
+}
+
+.sync-paused-banner:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .hidden {
   display: none !important;
 }

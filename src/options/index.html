@@ -26,6 +26,11 @@
     </aside>
 
     <main class="main">
+      <div class="sync-banner hidden" id="sync-paused-banner" role="alert">
+        <span class="sync-banner-text" id="sync-paused-text"></span>
+        <button type="button" class="btn-secondary sync-retry-btn" id="btn-retry-sync">Retry Sync</button>
+      </div>
+
       <!-- Tab 1: Presets -->
       <section class="panel active" id="panel-presets">
         <header class="panel-header">
@@ -193,11 +198,11 @@
           <p class="setting-desc" id="desc-import"></p>
           <div class="import-controls">
             <label class="radio-pill">
-              <input type="radio" name="import-mode" value="replace" checked />
+              <input type="radio" name="import-mode" value="replace" />
               <span id="lbl-import-replace">Replace</span>
             </label>
             <label class="radio-pill">
-              <input type="radio" name="import-mode" value="merge" />
+              <input type="radio" name="import-mode" value="merge" checked />
               <span id="lbl-import-merge">Merge</span>
             </label>
           </div>

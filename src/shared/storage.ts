@@ -13,6 +13,7 @@ import type {
 const KEY_PRESETS = 'framesize_presets';
 const KEY_SETTINGS = 'framesize_settings';
 const KEY_SYNC_PREF = 'framesize_sync_enabled';
+const KEY_SYNC_PAUSED = 'framesize_sync_paused';
 
 const VALID_ICONS: Set<DeviceType> = new Set(['desktop', 'laptop', 'tablet', 'mobile']);
 const VALID_TARGETS: Set<ResizeTarget> = new Set(['viewport', 'window']);
@@ -138,20 +139,26 @@ export function sanitizeSettings(raw: unknown): Settings {
   };
 }
 
-async function isSyncEnabledLocal(): Promise<boolean> {
+async function getSyncStateLocal(): Promise<{ syncEnabled: boolean; syncPaused: boolean }> {
   try {
-    const res = await ext.storage.local.get(KEY_SYNC_PREF);
-    if (typeof res[KEY_SYNC_PREF] === 'boolean') {
-      return res[KEY_SYNC_PREF];
-    }
+    const res = await ext.storage.local.get([KEY_SYNC_PREF, KEY_SYNC_PAUSED]);
+    const syncEnabled =
+      typeof res[KEY_SYNC_PREF] === 'boolean' ? res[KEY_SYNC_PREF] : DEFAULT_SETTINGS.syncEnabled;
+    const syncPaused = res[KEY_SYNC_PAUSED] === true;
+    return { syncEnabled, syncPaused };
   } catch {
     // ignore
   }
-  return DEFAULT_SETTINGS.syncEnabled;
+  return { syncEnabled: DEFAULT_SETTINGS.syncEnabled, syncPaused: false };
 }
 
-export async function loadAppData(): Promise<{ presets: Preset[]; settings: Settings }> {
-  const useSync = await isSyncEnabledLocal();
+export async function loadAppData(): Promise<{
+  presets: Preset[];
+  settings: Settings;
+  syncPaused: boolean;
+}> {
+  const { syncEnabled, syncPaused } = await getSyncStateLocal();
+  const useSync = syncEnabled && !syncPaused;
   const primary = useSync && ext.storage.sync ? ext.storage.sync : ext.storage.local;
 
   let data: Record<string, unknown> = {};
@@ -183,40 +190,83 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
   const settings = sanitizeSettings(data[KEY_SETTINGS]);
   settings.syncEnabled = useSync;
 
-  return { presets, settings };
+  return { presets, settings, syncPaused };
 }
 
 export async function savePresets(presets: Preset[]): Promise<{ usedFallback: boolean }> {
-  const useSync = await isSyncEnabledLocal();
   // 本地始终保留镜像，便于离线与快速读取
   await ext.storage.local.set({ [KEY_PRESETS]: presets });
+
+  const { syncEnabled, syncPaused } = await getSyncStateLocal();
+  const useSync = syncEnabled && !syncPaused;
 
   if (useSync && ext.storage.sync) {
     try {
       await ext.storage.sync.set({ [KEY_PRESETS]: presets });
       return { usedFallback: false };
     } catch {
+      await ext.storage.local.set({
+        [KEY_SYNC_PREF]: false,
+        [KEY_SYNC_PAUSED]: true,
+      });
       return { usedFallback: true };
     }
   }
   return { usedFallback: false };
 }
 
-export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
-  await ext.storage.local.set({
+export async function saveSettings(
+  settings: Settings,
+  options?: { clearSyncPaused?: boolean }
+): Promise<{ usedFallback: boolean }> {
+  const localPayload: Record<string, unknown> = {
     [KEY_SYNC_PREF]: settings.syncEnabled,
     [KEY_SETTINGS]: settings,
-  });
+  };
+  if (options?.clearSyncPaused) {
+    localPayload[KEY_SYNC_PAUSED] = false;
+  }
+  await ext.storage.local.set(localPayload);
 
   if (settings.syncEnabled && ext.storage.sync) {
     try {
       await ext.storage.sync.set({ [KEY_SETTINGS]: settings });
+      await ext.storage.local.set({ [KEY_SYNC_PAUSED]: false });
       return { usedFallback: false };
     } catch {
+      await ext.storage.local.set({
+        [KEY_SYNC_PREF]: false,
+        [KEY_SYNC_PAUSED]: true,
+        [KEY_SETTINGS]: { ...settings, syncEnabled: false },
+      });
       return { usedFallback: true };
     }
   }
   return { usedFallback: false };
+}
+
+export async function retryCloudSync(
+  presets: Preset[],
+  settings: Settings
+): Promise<{ ok: boolean }> {
+  if (!ext.storage.sync) {
+    return { ok: false };
+  }
+  const nextSettings: Settings = { ...settings, syncEnabled: true };
+  try {
+    await ext.storage.sync.set({
+      [KEY_PRESETS]: presets,
+      [KEY_SETTINGS]: nextSettings,
+    });
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: true,
+      [KEY_SYNC_PAUSED]: false,
+      [KEY_SETTINGS]: nextSettings,
+    });
+    return { ok: true };
+  } catch {
+    return { ok: false };
+  }
 }
 
 export async function initializeStorageDefaults(): Promise<void> {
@@ -302,4 +352,5 @@ export const STORAGE_KEYS = {
   PRESETS: KEY_PRESETS,
   SETTINGS: KEY_SETTINGS,
   SYNC_PREF: KEY_SYNC_PREF,
+  SYNC_PAUSED: KEY_SYNC_PAUSED,
 } as const;
