@@ -3,26 +3,65 @@ name: Release Extension
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v2.0.0)'
+        description: "Release tag (e.g. v2.0.1)"
         required: true
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      artifact_name: ${{ steps.meta.outputs.artifact_name }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Verify release tag and version parity
+        id: meta
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "$RELEASE_TAG" ]; then
+            echo "::error::Release tag is empty"
+            exit 1
+          fi
+          if ! [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Invalid release tag format: $RELEASE_TAG"
+            exit 1
+          fi
+          TAG_VERSION="${RELEASE_TAG#v}"
+          PKG_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
+          MANIFEST_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('manifest.base.json', 'utf8')).version")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ] || [ "$TAG_VERSION" != "$MANIFEST_VERSION" ]; then
+            echo "::error::Version mismatch: tag=$TAG_VERSION, package.json=$PKG_VERSION, manifest.base.json=$MANIFEST_VERSION"
+            exit 1
+          fi
+          echo "Verified version parity across tag, package.json, and manifest.base.json: $TAG_VERSION"
+          {
+            echo "release_tag=$RELEASE_TAG"
+            echo "artifact_name=framesize-release-${TAG_VERSION}-${GITHUB_RUN_ID}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -30,8 +69,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Verify typecheck & tests
+      - name: Verify lint, typecheck & tests
         run: |
+          npm run check
           npm run typecheck
           npm test
 
@@ -40,20 +80,88 @@ jobs:
           npm run icons
           npm run package
 
-      - name: Extract release notes from CHANGELOG.md
-        id: notes
-        env:
-          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+      - name: Verify packaged ZIP archives
         run: |
-          node scripts/extract-changelog.mjs "$RELEASE_TAG" > release-notes.md
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(release/framesize-chromium-*.zip release/framesize-firefox-*.zip)
+          if [ ${#zips[@]} -ne 2 ]; then
+            echo "::error::Expected 2 packaged ZIP archives in release/, found ${#zips[@]}"
+            exit 1
+          fi
+          for zip in "${zips[@]}"; do
+            echo "Testing archive integrity: $zip"
+            unzip -t "$zip"
+          done
+
+      - name: Extract release notes from CHANGELOG.md
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          node scripts/extract-changelog.mjs --strict "$RELEASE_TAG" > release-notes.md
           cat release-notes.md
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          (
+            cd release
+            sha256sum framesize-chromium-*.zip framesize-firefox-*.zip > SHA256SUMS.txt
+          )
+          cat release/SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          name: FrameSize ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: ${{ steps.meta.outputs.artifact_name }}
+          path: |
+            release/framesize-chromium-*.zip
+            release/framesize-firefox-*.zip
+            release/SHA256SUMS.txt
+            release-notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build.outputs.artifact_name }}
+
+      - name: Verify artifact checksums and release notes
+        run: |
+          set -euo pipefail
+          if [ ! -s release-notes.md ]; then
+            echo "::error::release-notes.md is missing or empty"
+            exit 1
+          fi
+          (
+            cd release
+            sha256sum -c SHA256SUMS.txt
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            release/framesize-chromium-*.zip
+            release/framesize-firefox-*.zip
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+        with:
+          tag_name: ${{ needs.build.outputs.release_tag }}
+          name: FrameSize ${{ needs.build.outputs.release_tag }}
           body_path: release-notes.md
           files: |
             release/framesize-chromium-*.zip
             release/framesize-firefox-*.zip
+            release/SHA256SUMS.txt

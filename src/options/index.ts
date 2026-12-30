@@ -185,7 +185,7 @@ function renderI18n(): void {
   $<HTMLLabelElement>('lbl-f-alignment').textContent = t('presetAlignment');
   $<HTMLLabelElement>('lbl-f-left').textContent = t('posLeft');
   $<HTMLLabelElement>('lbl-f-top').textContent = t('posTop');
-  $<HTMLLabelElement>('lbl-f-icon').textContent = t('presetIcon');
+  $<HTMLSpanElement>('lbl-f-icon').textContent = t('presetIcon');
   $<HTMLLabelElement>('lbl-f-shortcut').textContent = t('presetShortcut');
   $<HTMLInputElement>('f-shortcut').placeholder = t('shortcutPlaceholder');
   $<HTMLButtonElement>('btn-clear-shortcut').textContent = t('shortcutClear');

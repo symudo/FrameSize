@@ -173,13 +173,11 @@ async function resolveWorkArea(
       ? Number((metricsScreen.systemDpr / zoom).toFixed(2))
       : undefined;
   const resolvedDpr =
-    hintScreen?.systemDpr ??
-    pageSysDpr ??
-    cachedScreen?.systemDpr ??
-    sysArea?.systemDpr;
+    hintScreen?.systemDpr ?? pageSysDpr ?? cachedScreen?.systemDpr ?? sysArea?.systemDpr;
 
+  const validSysArea = sysArea && isValidWorkArea(sysArea) ? sysArea : undefined;
   const baseArea =
-    (isValidWorkArea(sysArea ?? undefined) ? sysArea! : undefined) ??
+    validSysArea ??
     (isValidWorkArea(hintScreen) ? hintScreen : undefined) ??
     (isValidWorkArea(metricsScreen) ? metricsScreen : undefined) ??
     cachedScreen;
@@ -801,10 +799,7 @@ async function applyPresetById(
   });
 }
 
-async function handleMessage(
-  message: RuntimeMessage,
-  senderWindowId?: number
-): Promise<unknown> {
+async function handleMessage(message: RuntimeMessage, senderWindowId?: number): Promise<unknown> {
   switch (message.type) {
     case 'GET_CURRENT_DIMENSIONS':
       return getCurrentDimensions(message.screen, false, message.windowId ?? senderWindowId);

@@ -106,7 +106,9 @@ export function resolveDisplayWorkAreaForWindow(
   displays: readonly SystemDisplayLike[],
   win: { left?: number; top?: number; width?: number; height?: number }
 ): ScreenWorkArea | null {
-  const enabled = displays.filter((d) => d && d.isEnabled !== false && d.workArea?.width > 0 && d.workArea?.height > 0);
+  const enabled = displays.filter(
+    (d) => d && d.isEnabled !== false && d.workArea?.width > 0 && d.workArea?.height > 0
+  );
   if (enabled.length === 0) return null;
 
   let chosen: SystemDisplayLike | undefined;
@@ -135,11 +137,13 @@ export function resolveDisplayWorkAreaForWindow(
       for (const d of enabled) {
         const ix = Math.max(
           0,
-          Math.min(win.left + win.width, d.bounds.left + d.bounds.width) - Math.max(win.left, d.bounds.left)
+          Math.min(win.left + win.width, d.bounds.left + d.bounds.width) -
+            Math.max(win.left, d.bounds.left)
         );
         const iy = Math.max(
           0,
-          Math.min(win.top + win.height, d.bounds.top + d.bounds.height) - Math.max(win.top, d.bounds.top)
+          Math.min(win.top + win.height, d.bounds.top + d.bounds.height) -
+            Math.max(win.top, d.bounds.top)
         );
         const area = ix * iy;
         if (area > maxArea) {
@@ -200,12 +204,14 @@ export function computeWindowPosition(
   }
 
   if (alignment === 'custom') {
-    const left = typeof customPos?.left === 'number' && Number.isFinite(customPos.left)
-      ? Math.round(customPos.left)
-      : workArea?.availLeft ?? 0;
-    const top = typeof customPos?.top === 'number' && Number.isFinite(customPos.top)
-      ? Math.round(customPos.top)
-      : workArea?.availTop ?? 0;
+    const left =
+      typeof customPos?.left === 'number' && Number.isFinite(customPos.left)
+        ? Math.round(customPos.left)
+        : (workArea?.availLeft ?? 0);
+    const top =
+      typeof customPos?.top === 'number' && Number.isFinite(customPos.top)
+        ? Math.round(customPos.top)
+        : (workArea?.availTop ?? 0);
     return { left, top };
   }
 
@@ -306,7 +312,12 @@ export function getBreakpointBadge(
   viewportWidth: number | null,
   preset: BreakpointPreset
 ): string | null {
-  if (preset === 'off' || viewportWidth === null || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+  if (
+    preset === 'off' ||
+    viewportWidth === null ||
+    !Number.isFinite(viewportWidth) ||
+    viewportWidth <= 0
+  ) {
     return null;
   }
 

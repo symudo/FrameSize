@@ -59,7 +59,10 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
     strokeWidth: '2',
     shapes: [
-      { tag: 'rect', attrs: { x: '3', y: '4', width: '18', height: '16', rx: '3', opacity: '0.35' } },
+      {
+        tag: 'rect',
+        attrs: { x: '3', y: '4', width: '18', height: '16', rx: '3', opacity: '0.35' },
+      },
       { tag: 'polyline', attrs: { points: '14 8 18 8 18 12' } },
       { tag: 'polyline', attrs: { points: '10 16 6 16 6 12' } },
       { tag: 'line', attrs: { x1: '18', y1: '8', x2: '6', y2: '16' } },
@@ -104,9 +107,7 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
     ],
   },
   bookmark: {
-    shapes: [
-      { tag: 'path', attrs: { d: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' } },
-    ],
+    shapes: [{ tag: 'path', attrs: { d: 'M19 21l-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z' } }],
   },
   settings: {
     shapes: [

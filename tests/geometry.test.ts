@@ -63,13 +63,20 @@ describe('geometry', () => {
       left: -1920,
       top: 340,
     });
-    expect(computeWindowPosition('custom', 1000, 700, leftMonitor, { left: 120, top: 80 })).toEqual({
-      left: 120,
-      top: 80,
-    });
+    expect(computeWindowPosition('custom', 1000, 700, leftMonitor, { left: 120, top: 80 })).toEqual(
+      {
+        left: 120,
+        top: 80,
+      }
+    );
     // 无效或过小的工作区（如伪装/未初始化的 0×0）返回 null 而非错误归零到 (0,0)
     expect(
-      computeWindowPosition('center', 1000, 700, { availLeft: 0, availTop: 0, availWidth: 0, availHeight: 0 })
+      computeWindowPosition('center', 1000, 700, {
+        availLeft: 0,
+        availTop: 0,
+        availWidth: 0,
+        availHeight: 0,
+      })
     ).toBeNull();
   });
 
@@ -171,6 +178,9 @@ describe('geometry', () => {
 
     const fitZoom = computeAutoZoomForViewport(1920, 1080, laptop150, overhead);
     expect(fitZoom).toBe(0.86);
+    if (fitZoom === null) {
+      throw new Error('Expected fitZoom to be a number');
+    }
 
     const targetWin = computeTargetWindowSize(
       1920,
@@ -178,7 +188,7 @@ describe('geometry', () => {
       'viewport',
       { width: 1200, height: 800 },
       overhead,
-      fitZoom!
+      fitZoom
     );
     expect(targetWin.width).toBeLessThanOrEqual(laptop150.availWidth);
     expect(targetWin.height).toBeLessThanOrEqual(laptop150.availHeight);

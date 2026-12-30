@@ -67,12 +67,12 @@ function writeManifests() {
 
   fs.writeFileSync(
     path.join(DIST_CHROMIUM, 'manifest.json'),
-    JSON.stringify(chromiumManifest, null, 2) + '\n',
+    `${JSON.stringify(chromiumManifest, null, 2)}\n`,
     'utf8'
   );
   fs.writeFileSync(
     path.join(DIST_FIREFOX, 'manifest.json'),
-    JSON.stringify(firefoxManifest, null, 2) + '\n',
+    `${JSON.stringify(firefoxManifest, null, 2)}\n`,
     'utf8'
   );
 }

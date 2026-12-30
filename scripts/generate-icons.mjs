@@ -10,7 +10,7 @@ const crcTable = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
   let c = n;
   for (let k = 0; k < 8; k++) {
-    c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
   }
   crcTable[n] = c >>> 0;
 }
@@ -146,7 +146,10 @@ function renderIcon(size) {
 
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
-      let sr = 0, sg = 0, sb = 0, sa = 0;
+      let sr = 0,
+        sg = 0,
+        sb = 0,
+        sa = 0;
       for (let sy = 0; sy < ss; sy++) {
         for (let sx = 0; sx < ss; sx++) {
           const nx = ((x + (sx + 0.5) / ss) / size) * 2 - 1;

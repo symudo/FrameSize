@@ -106,13 +106,15 @@ const ZH_MESSAGES = {
   pageShortcutsLabel: '启用页面内自定义快捷键',
   pageShortcutsDesc: '允许在普通网页中使用预设绑定的快捷键（输入框聚焦时自动禁用）。',
   autoZoomLabel: '超屏自动缩放模拟大屏视口',
-  autoZoomDesc: '当目标 Viewport 超出当前屏幕逻辑尺寸（如 150% DPI 缩放屏测试 1920×1080）时，自动降低页面缩放以完整呈现目标断点，切回普通尺寸时自动恢复 100%。',
+  autoZoomDesc:
+    '当目标 Viewport 超出当前屏幕逻辑尺寸（如 150% DPI 缩放屏测试 1920×1080）时，自动降低页面缩放以完整呈现目标断点，切回普通尺寸时自动恢复 100%。',
   languageLabel: '界面语言',
   langAuto: '跟随浏览器',
   langZh: '简体中文',
   langEn: 'English',
   globalShortcutsTitle: '浏览器全局快捷键',
-  globalShortcutsDesc: '支持居中、旋转、撤销与前 4 个预设的全局快捷键。若与其他软件冲突，可直接打开浏览器快捷键页修改：',
+  globalShortcutsDesc:
+    '支持居中、旋转、撤销与前 4 个预设的全局快捷键。若与其他软件冲突，可直接打开浏览器快捷键页修改：',
   openShortcutsPage: '打开快捷键设置',
   copyPath: '复制地址',
   copied: '已复制',
@@ -214,7 +216,8 @@ const EN_MESSAGES: Record<I18nKey, string> = {
 
   tooltipSectionTitle: 'Resize Tooltip',
   tooltipEnabledLabel: 'Show live resize tooltip',
-  tooltipEnabledDesc: 'Display pixel dimensions in a corner overlay while resizing the browser window.',
+  tooltipEnabledDesc:
+    'Display pixel dimensions in a corner overlay while resizing the browser window.',
   tooltipPositionLabel: 'Overlay Position',
   posBottomRight: 'Bottom Right',
   posBottomLeft: 'Bottom Left',
@@ -233,26 +236,32 @@ const EN_MESSAGES: Record<I18nKey, string> = {
 
   generalSectionTitle: 'General & Shortcuts',
   closePopupLabel: 'Auto-close popup after resize',
-  closePopupDesc: 'Close the menu immediately when clicking a preset, or keep it open to test multiple breakpoints.',
+  closePopupDesc:
+    'Close the menu immediately when clicking a preset, or keep it open to test multiple breakpoints.',
   syncEnabledLabel: 'Sync across devices',
-  syncEnabledDesc: 'Sync presets and preferences via your browser account; disable for local-only storage.',
+  syncEnabledDesc:
+    'Sync presets and preferences via your browser account; disable for local-only storage.',
   pageShortcutsLabel: 'Enable in-page custom shortcuts',
-  pageShortcutsDesc: 'Trigger presets with custom shortcuts on web pages (automatically ignored inside text inputs).',
+  pageShortcutsDesc:
+    'Trigger presets with custom shortcuts on web pages (automatically ignored inside text inputs).',
   autoZoomLabel: 'Auto-zoom for oversized viewports',
-  autoZoomDesc: 'Automatically lower page zoom when a target viewport exceeds your screen logical size (e.g. 1920×1080 on 150% DPI), and restore 100% when switching back.',
+  autoZoomDesc:
+    'Automatically lower page zoom when a target viewport exceeds your screen logical size (e.g. 1920×1080 on 150% DPI), and restore 100% when switching back.',
   languageLabel: 'Interface Language',
   langAuto: 'Browser Default',
   langZh: '简体中文',
   langEn: 'English',
   globalShortcutsTitle: 'Global Browser Shortcuts',
-  globalShortcutsDesc: 'Global shortcuts for Center, Rotate, Undo, and top 4 presets. If any key conflicts, customize them directly in your browser:',
+  globalShortcutsDesc:
+    'Global shortcuts for Center, Rotate, Undo, and top 4 presets. If any key conflicts, customize them directly in your browser:',
   openShortcutsPage: 'Open Shortcuts Page',
   copyPath: 'Copy URL',
   copied: 'Copied',
 
   backupSectionTitle: 'Import & Export',
   exportTitle: 'Export Configuration (JSON)',
-  exportDesc: 'Download all presets and settings as JSON to back up or migrate across Chrome, Edge, and Firefox.',
+  exportDesc:
+    'Download all presets and settings as JSON to back up or migrate across Chrome, Edge, and Firefox.',
   exportBtn: 'Export JSON',
   importTitle: 'Import Configuration',
   importDesc: 'Import a FrameSize JSON backup (also supports common Window Resizer preset arrays).',

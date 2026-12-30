@@ -10,11 +10,27 @@
     "package": "npm run build && node scripts/package.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "icons": "node scripts/generate-icons.mjs"
+    "icons": "node scripts/generate-icons.mjs",
+    "lint": "biome check --error-on-warnings",
+    "check": "biome check --error-on-warnings",
+    "format": "biome check --write",
+    "prepare": "node -e \"if (!process.env.CI || process.env.CI === 'false' || process.env.CI === '0') require('node:child_process').execSync('simple-git-hooks', { stdio: 'inherit' })\""
+  },
+  "simple-git-hooks": {
+    "pre-commit": "npx lint-staged"
+  },
+  "lint-staged": {
+    "*.{ts,mjs,js}": "biome check --write",
+    "*.json": "biome check --write",
+    "*.css": "biome check --write",
+    "*.html": "biome check --write"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/chrome": "^0.0.320",
     "esbuild": "^0.25.0",
+    "lint-staged": "^16.4.0",
+    "simple-git-hooks": "^2.14.0",
     "typescript": "^5.8.0",
     "vitest": "^3.1.0"
   }

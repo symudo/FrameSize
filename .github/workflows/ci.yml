@@ -7,9 +7,17 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -23,6 +31,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Biome lint & format check
+        run: npm run check
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -33,6 +44,20 @@ jobs:
         run: |
           npm run icons
           npm run package
+
+      - name: Verify packaged ZIP archives
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          zips=(release/*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "::error::No ZIP archives found in release/"
+            exit 1
+          fi
+          for zip in "${zips[@]}"; do
+            echo "Testing archive integrity: $zip"
+            unzip -t "$zip"
+          done
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4

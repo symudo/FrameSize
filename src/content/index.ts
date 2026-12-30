@@ -2,7 +2,13 @@ import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
 import { loadAppData, STORAGE_KEYS } from '../shared/storage';
-import type { Preset, RuntimeMessage, ScreenWorkArea, Settings, ViewportMetrics } from '../shared/types';
+import type {
+  Preset,
+  RuntimeMessage,
+  ScreenWorkArea,
+  Settings,
+  ViewportMetrics,
+} from '../shared/types';
 
 // 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
@@ -246,7 +252,9 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     const combo = normalizeShortcutFromEvent(ev);
     if (!combo) return;
 
-    const matched = presets.find((p) => p.shortcut && p.shortcut.toLowerCase() === combo.toLowerCase());
+    const matched = presets.find(
+      (p) => p.shortcut && p.shortcut.toLowerCase() === combo.toLowerCase()
+    );
     if (!matched) return;
 
     ev.preventDefault();

@@ -70,12 +70,14 @@ export function sanitizePreset(raw: unknown): Preset | null {
 
   const rawLeft = obj.left ?? obj.x;
   const rawTop = obj.top ?? obj.y;
-  const left = rawLeft !== undefined && rawLeft !== '' && Number.isFinite(Number(rawLeft))
-    ? Math.round(Number(rawLeft))
-    : undefined;
-  const top = rawTop !== undefined && rawTop !== '' && Number.isFinite(Number(rawTop))
-    ? Math.round(Number(rawTop))
-    : undefined;
+  const left =
+    rawLeft !== undefined && rawLeft !== '' && Number.isFinite(Number(rawLeft))
+      ? Math.round(Number(rawLeft))
+      : undefined;
+  const top =
+    rawTop !== undefined && rawTop !== '' && Number.isFinite(Number(rawTop))
+      ? Math.round(Number(rawTop))
+      : undefined;
 
   const titleRaw = String(obj.title ?? obj.name ?? obj.desc ?? '').trim();
   const fallbackTitle = `${width ?? 'Auto'} × ${height ?? 'Auto'}`;
@@ -87,7 +89,10 @@ export function sanitizePreset(raw: unknown): Preset | null {
     height,
     target: mapLegacyTarget(obj.target ?? obj.type),
     icon: mapLegacyIcon(obj.icon ?? obj.device),
-    alignment: mapLegacyAlignment(obj.alignment ?? obj.pos, left !== undefined || top !== undefined),
+    alignment: mapLegacyAlignment(
+      obj.alignment ?? obj.pos,
+      left !== undefined || top !== undefined
+    ),
     left,
     top,
     shortcut: normalizeShortcutString(typeof obj.shortcut === 'string' ? obj.shortcut : undefined),
@@ -104,14 +109,20 @@ export function sanitizeSettings(raw: unknown): Settings {
   const dur = Number(obj.tooltipDuration);
 
   return {
-    syncEnabled: typeof obj.syncEnabled === 'boolean' ? obj.syncEnabled : DEFAULT_SETTINGS.syncEnabled,
+    syncEnabled:
+      typeof obj.syncEnabled === 'boolean' ? obj.syncEnabled : DEFAULT_SETTINGS.syncEnabled,
     closePopupOnResize:
       typeof obj.closePopupOnResize === 'boolean'
         ? obj.closePopupOnResize
         : DEFAULT_SETTINGS.closePopupOnResize,
     tooltipEnabled:
-      typeof obj.tooltipEnabled === 'boolean' ? obj.tooltipEnabled : DEFAULT_SETTINGS.tooltipEnabled,
-    tooltipDuration: Number.isFinite(dur) && dur >= 500 && dur <= 10000 ? Math.round(dur) : DEFAULT_SETTINGS.tooltipDuration,
+      typeof obj.tooltipEnabled === 'boolean'
+        ? obj.tooltipEnabled
+        : DEFAULT_SETTINGS.tooltipEnabled,
+    tooltipDuration:
+      Number.isFinite(dur) && dur >= 500 && dur <= 10000
+        ? Math.round(dur)
+        : DEFAULT_SETTINGS.tooltipDuration,
     tooltipPosition:
       pos === 'bottom-right' || pos === 'bottom-left' || pos === 'top-right' || pos === 'top-left'
         ? pos
@@ -162,10 +173,7 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
   }
 
   // 若 sync 中缺少某一项，按字段级回退读取 local，避免覆盖另一项已同步的数据
-  if (
-    primary !== ext.storage.local &&
-    (!Array.isArray(data[KEY_PRESETS]) || !data[KEY_SETTINGS])
-  ) {
+  if (primary !== ext.storage.local && (!Array.isArray(data[KEY_PRESETS]) || !data[KEY_SETTINGS])) {
     const localData = await ext.storage.local.get([KEY_PRESETS, KEY_SETTINGS]);
     if (!Array.isArray(data[KEY_PRESETS]) && Array.isArray(localData[KEY_PRESETS])) {
       data[KEY_PRESETS] = localData[KEY_PRESETS];
@@ -277,9 +285,7 @@ export function parseImportedConfig(rawText: string): {
     throw new Error('INVALID_SCHEMA');
   }
 
-  const presets = candidateList
-    .map(sanitizePreset)
-    .filter((p): p is Preset => p !== null);
+  const presets = candidateList.map(sanitizePreset).filter((p): p is Preset => p !== null);
 
   if (presets.length === 0) {
     throw new Error('EMPTY_PRESETS');

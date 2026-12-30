@@ -145,9 +145,9 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
   const refW =
-    customTarget === 'viewport' ? dims.viewportWidth ?? dims.windowWidth : dims.windowWidth;
+    customTarget === 'viewport' ? (dims.viewportWidth ?? dims.windowWidth) : dims.windowWidth;
   const refH =
-    customTarget === 'viewport' ? dims.viewportHeight ?? dims.windowHeight : dims.windowHeight;
+    customTarget === 'viewport' ? (dims.viewportHeight ?? dims.windowHeight) : dims.windowHeight;
   wInput.placeholder = String(refW);
   hInput.placeholder = String(refH);
 

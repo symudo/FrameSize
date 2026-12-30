@@ -1,13 +1,7 @@
 export type DeviceType = 'desktop' | 'laptop' | 'tablet' | 'mobile';
 export type ResizeTarget = 'viewport' | 'window';
 export type WindowAlignment =
-  | 'keep'
-  | 'center'
-  | 'top-left'
-  | 'top-right'
-  | 'bottom-left'
-  | 'bottom-right'
-  | 'custom';
+  'keep' | 'center' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right' | 'custom';
 
 export type TooltipPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 export type TooltipDisplayMode = 'both' | 'viewport' | 'window';
