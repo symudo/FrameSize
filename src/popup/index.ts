@@ -515,8 +515,19 @@ function bindEvents(): void {
   });
 }
 
-async function init(): Promise<void> {
-  const data = await loadAppData();
+export async function init(): Promise<void> {
+  const appDataPromise = loadAppData();
+  const dimsPromise = getPopupWindowId()
+    .then((windowId) =>
+      sendBg<CurrentDimensions>({
+        type: 'GET_CURRENT_DIMENSIONS',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      })
+    )
+    .catch(() => null);
+
+  const data = await appDataPromise;
   presets = data.presets;
   settings = data.settings;
   t = createTranslator(settings.language);
@@ -525,17 +536,12 @@ async function init(): Promise<void> {
   bindEvents();
   renderPresets();
 
-  try {
-    const windowId = await getPopupWindowId();
-    const dims = await sendBg<CurrentDimensions>({
-      type: 'GET_CURRENT_DIMENSIONS',
-      screen: getPopupScreenWorkArea(),
-      windowId,
-    });
+  const dims = await dimsPromise;
+  if (dims) {
     updateMetricsUI(dims);
-  } catch {
-    // ignore
   }
 }
 
-void init();
+if (typeof document !== 'undefined' && document.getElementById('preset-list')) {
+  void init();
+}
