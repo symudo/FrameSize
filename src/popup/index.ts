@@ -278,9 +278,12 @@ async function saveNewPreset(
     alignment: 'center',
   };
   presets = [...presets, newPreset];
-  await savePresets(presets);
+  const res = await savePresets(presets);
+  if (res.usedFallback) {
+    settings.syncEnabled = false;
+  }
   renderPresets();
-  showToast(t('savedToast'));
+  showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
 }
 
 function applyStaticLabels(): void {

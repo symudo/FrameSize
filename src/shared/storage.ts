@@ -186,6 +186,30 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
   return { presets, settings };
 }
 
+async function disableSyncLocal(existingSettings?: Settings): Promise<void> {
+  let baseSettings = existingSettings;
+  if (!baseSettings) {
+    const localData = await ext.storage.local.get(KEY_SETTINGS);
+    let rawSettings: unknown = localData[KEY_SETTINGS];
+    if (!rawSettings && ext.storage.sync) {
+      try {
+        const syncData = await ext.storage.sync.get(KEY_SETTINGS);
+        rawSettings = syncData[KEY_SETTINGS];
+      } catch {
+        // ignore
+      }
+    }
+    baseSettings = sanitizeSettings(rawSettings);
+  }
+  await ext.storage.local.set({
+    [KEY_SYNC_PREF]: false,
+    [KEY_SETTINGS]: {
+      ...baseSettings,
+      syncEnabled: false,
+    },
+  });
+}
+
 export async function savePresets(presets: Preset[]): Promise<{ usedFallback: boolean }> {
   const useSync = await isSyncEnabledLocal();
   // 本地始终保留镜像，便于离线与快速读取
@@ -196,6 +220,7 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
       await ext.storage.sync.set({ [KEY_PRESETS]: presets });
       return { usedFallback: false };
     } catch {
+      await disableSyncLocal();
       return { usedFallback: true };
     }
   }
@@ -213,6 +238,7 @@ export async function saveSettings(settings: Settings): Promise<{ usedFallback: 
       await ext.storage.sync.set({ [KEY_SETTINGS]: settings });
       return { usedFallback: false };
     } catch {
+      await disableSyncLocal(settings);
       return { usedFallback: true };
     }
   }

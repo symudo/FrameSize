@@ -262,20 +262,26 @@ function syncSettingsControls(): void {
   }
 }
 
-async function persistPresets(): Promise<void> {
+async function persistPresets(): Promise<{ usedFallback: boolean }> {
   const res = await savePresets(presets);
   if (res.usedFallback) {
+    settings.syncEnabled = false;
+    syncSettingsControls();
     showToast(t('syncFallbackNotice'));
   }
+  return res;
 }
 
-async function persistSettings(showMsg = true): Promise<void> {
+async function persistSettings(showMsg = true): Promise<{ usedFallback: boolean }> {
   const res = await saveSettings(settings);
   if (res.usedFallback) {
+    settings.syncEnabled = false;
+    syncSettingsControls();
     showToast(t('syncFallbackNotice'));
   } else if (showMsg) {
     showToast(t('settingsSaved'));
   }
+  return res;
 }
 
 function renderPresetTable(): void {
@@ -450,9 +456,11 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
     if (!window.confirm(t('resetDefaultsConfirm'))) return;
     presets = DEFAULT_PRESETS.map((p) => ({ ...p }));
-    await persistPresets();
+    const { usedFallback } = await persistPresets();
     renderPresetTable();
-    showToast(t('settingsSaved'));
+    if (!usedFallback) {
+      showToast(t('settingsSaved'));
+    }
   });
 
   $<HTMLSelectElement>('f-alignment').addEventListener('change', (ev) => {
@@ -533,10 +541,12 @@ function bindEvents(): void {
       presets = [...presets, item];
     }
 
-    await persistPresets();
+    const { usedFallback } = await persistPresets();
     renderPresetTable();
     closePresetModal();
-    showToast(t('settingsSaved'));
+    if (!usedFallback) {
+      showToast(t('settingsSaved'));
+    }
   });
 
   // Tooltip settings
@@ -580,10 +590,21 @@ function bindEvents(): void {
   });
 
   $<HTMLInputElement>('opt-sync-enabled').addEventListener('change', async (ev) => {
-    settings.syncEnabled = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
-    if (settings.syncEnabled) {
-      await persistPresets();
+    const wantSync = (ev.target as HTMLInputElement).checked;
+    settings.syncEnabled = wantSync;
+    if (!wantSync) {
+      await persistSettings();
+      return;
+    }
+
+    const settingsRes = await persistSettings(false);
+    if (settingsRes.usedFallback) {
+      return;
+    }
+
+    const presetsRes = await persistPresets();
+    if (!presetsRes.usedFallback) {
+      showToast(t('settingsSaved'));
     }
   });
 
@@ -649,6 +670,7 @@ function bindEvents(): void {
         document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
         'replace';
 
+      let usedFallback = false;
       if (mode === 'merge') {
         const existingIds = new Set(presets.map((p) => p.id));
         const appended = imported.presets.map((p) =>
@@ -665,15 +687,19 @@ function bindEvents(): void {
         if (imported.settings) {
           settings = imported.settings;
           t = createTranslator(settings.language);
-          await persistSettings(false);
+          const settingsRes = await persistSettings(false);
+          usedFallback = usedFallback || settingsRes.usedFallback;
         }
       }
 
-      await persistPresets();
+      const presetsRes = await persistPresets();
+      usedFallback = usedFallback || presetsRes.usedFallback;
       renderI18n();
       syncSettingsControls();
       renderPresetTable();
-      showToast(t('importSuccess'));
+      if (!usedFallback) {
+        showToast(t('importSuccess'));
+      }
     } catch {
       showToast(t('importError'));
     }
