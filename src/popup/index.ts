@@ -156,7 +156,9 @@ async function reloadCurrentTab(): Promise<void> {
     });
     isReloadingTab = false;
     updateMetricsUI(dims);
-    showToast(t('tabReloadedToast'));
+    if (dims.pageStatus === 'ready') {
+      showToast(t('tabReloadedToast'));
+    }
   } catch (err) {
     isReloadingTab = false;
     if (currentDims) {
@@ -212,7 +214,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const zoomPct = Math.round(dims.zoom * 100);
   zoomPill.textContent = `${zoomPct}%`;
   zoomPill.title = t('resetZoomTitle');
-  zoomPill.classList.toggle('hidden', zoomPct === 100);
+  zoomPill.classList.toggle('hidden', zoomPct === 100 || pageStatus === 'restricted');
 
   const screenMeta = $<HTMLDivElement>('screen-meta');
   const scr = dims.screen ?? getPopupScreenWorkArea();
@@ -272,7 +274,11 @@ function renderPresets(): void {
   const list = $<HTMLUListElement>('preset-list');
   const activeEl = document.activeElement;
   const focusedBtn =
-    activeEl instanceof HTMLButtonElement && list.contains(activeEl) ? activeEl : null;
+    typeof HTMLButtonElement !== 'undefined' &&
+    activeEl instanceof HTMLButtonElement &&
+    list.contains(activeEl)
+      ? activeEl
+      : null;
   const focusedPresetId = focusedBtn?.dataset.presetId ?? null;
   const focusedAction = focusedBtn?.dataset.action ?? null;
 
@@ -655,8 +661,19 @@ function bindEvents(): void {
   });
 }
 
-async function init(): Promise<void> {
-  const data = await loadAppData();
+export async function init(): Promise<void> {
+  const appDataPromise = loadAppData();
+  const dimsPromise = getPopupWindowId()
+    .then((windowId) =>
+      sendBg<CurrentDimensions>({
+        type: 'GET_CURRENT_DIMENSIONS',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      })
+    )
+    .catch(() => null);
+
+  const data = await appDataPromise;
   presets = data.presets;
   settings = data.settings;
   t = createTranslator(settings.language);
@@ -666,7 +683,19 @@ async function init(): Promise<void> {
   bindEvents();
   renderPresets();
 
-  await loadCurrentDimensions();
+  const dims = await dimsPromise;
+  if (dims) {
+    updateMetricsUI(dims);
+  } else {
+    renderStatusBanner('error', t('loadDimensionsError'), {
+      label: t('retryLoad'),
+      onClick: () => {
+        void loadCurrentDimensions();
+      },
+    });
+  }
 }
 
-void init();
+if (typeof document !== 'undefined' && document.getElementById('preset-list')) {
+  void init();
+}

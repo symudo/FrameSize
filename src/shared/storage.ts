@@ -150,37 +150,63 @@ async function isSyncEnabledLocal(): Promise<boolean> {
   return DEFAULT_SETTINGS.syncEnabled;
 }
 
+async function readStorageKeys(keys: readonly string[]): Promise<{
+  useSync: boolean;
+  localData: Record<string, unknown>;
+  syncData: Record<string, unknown> | null;
+}> {
+  const localKeys = [KEY_SYNC_PREF, ...keys];
+  const localPromise = ext.storage.local
+    .get(localKeys)
+    .then((res) => (res && typeof res === 'object' ? (res as Record<string, unknown>) : {}))
+    .catch(() => ({} as Record<string, unknown>));
+
+  const syncPromise = ext.storage.sync
+    ? ext.storage.sync
+        .get([...keys])
+        .then((res) => (res && typeof res === 'object' ? (res as Record<string, unknown>) : {}))
+        .catch(() => null)
+    : Promise.resolve(null);
+
+  const [localData, syncData] = await Promise.all([localPromise, syncPromise]);
+  const useSync =
+    typeof localData[KEY_SYNC_PREF] === 'boolean'
+      ? localData[KEY_SYNC_PREF]
+      : DEFAULT_SETTINGS.syncEnabled;
+
+  return { useSync, localData, syncData };
+}
+
+export async function loadSettings(): Promise<Settings> {
+  const { useSync, localData, syncData } = await readStorageKeys([KEY_SETTINGS]);
+  const rawSettings =
+    useSync && syncData && syncData[KEY_SETTINGS]
+      ? syncData[KEY_SETTINGS]
+      : localData[KEY_SETTINGS];
+
+  const settings = sanitizeSettings(rawSettings);
+  settings.syncEnabled = useSync;
+  return settings;
+}
+
 export async function loadAppData(): Promise<{ presets: Preset[]; settings: Settings }> {
-  const useSync = await isSyncEnabledLocal();
-  const primary = useSync && ext.storage.sync ? ext.storage.sync : ext.storage.local;
+  const { useSync, localData, syncData } = await readStorageKeys([KEY_PRESETS, KEY_SETTINGS]);
 
-  let data: Record<string, unknown> = {};
-  try {
-    data = await primary.get([KEY_PRESETS, KEY_SETTINGS]);
-  } catch {
-    data = await ext.storage.local.get([KEY_PRESETS, KEY_SETTINGS]);
-  }
+  const rawPresetsCandidate =
+    useSync && syncData && Array.isArray(syncData[KEY_PRESETS])
+      ? syncData[KEY_PRESETS]
+      : localData[KEY_PRESETS];
+  const rawSettingsCandidate =
+    useSync && syncData && syncData[KEY_SETTINGS]
+      ? syncData[KEY_SETTINGS]
+      : localData[KEY_SETTINGS];
 
-  // 若 sync 中缺少某一项，按字段级回退读取 local，避免覆盖另一项已同步的数据
-  if (
-    primary !== ext.storage.local &&
-    (!Array.isArray(data[KEY_PRESETS]) || !data[KEY_SETTINGS])
-  ) {
-    const localData = await ext.storage.local.get([KEY_PRESETS, KEY_SETTINGS]);
-    if (!Array.isArray(data[KEY_PRESETS]) && Array.isArray(localData[KEY_PRESETS])) {
-      data[KEY_PRESETS] = localData[KEY_PRESETS];
-    }
-    if (!data[KEY_SETTINGS] && localData[KEY_SETTINGS]) {
-      data[KEY_SETTINGS] = localData[KEY_SETTINGS];
-    }
-  }
-
-  const rawPresets = Array.isArray(data[KEY_PRESETS]) ? data[KEY_PRESETS] : null;
+  const rawPresets = Array.isArray(rawPresetsCandidate) ? rawPresetsCandidate : null;
   const presets = rawPresets
     ? rawPresets.map(sanitizePreset).filter((p): p is Preset => p !== null)
     : DEFAULT_PRESETS.map((p) => ({ ...p }));
 
-  const settings = sanitizeSettings(data[KEY_SETTINGS]);
+  const settings = sanitizeSettings(rawSettingsCandidate);
   settings.syncEnabled = useSync;
 
   return { presets, settings };
