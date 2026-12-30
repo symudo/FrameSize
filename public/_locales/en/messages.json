@@ -28,5 +28,8 @@
   },
   "cmdPreset4": {
     "message": "Apply preset #4"
+  },
+  "cmdCaptureViewport": {
+    "message": "Capture visible viewport screenshot (PNG)"
   }
 }

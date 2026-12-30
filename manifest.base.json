@@ -26,7 +26,9 @@
   },
   "permissions": [
     "storage",
-    "tabs"
+    "tabs",
+    "activeTab",
+    "downloads"
   ],
   "content_scripts": [
     {
@@ -68,6 +70,9 @@
     },
     "apply-preset-4": {
       "description": "__MSG_cmdPreset4__"
+    },
+    "capture-viewport": {
+      "description": "__MSG_cmdCaptureViewport__"
     }
   }
 }

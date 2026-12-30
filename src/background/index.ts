@@ -1,5 +1,5 @@
 import { DEFAULT_OVERHEAD } from '../shared/defaults';
-import { ext, getSessionStorage } from '../shared/ext';
+import { ext, getSessionStorage, isFirefox } from '../shared/ext';
 import {
   computeAutoZoomForViewport,
   computeFrameOverhead,
@@ -8,8 +8,14 @@ import {
   isValidWorkArea,
   resolveDisplayWorkAreaForWindow,
 } from '../shared/geometry';
+import {
+  buildScreenshotFilename,
+  dataUrlToBlob,
+  isRestrictedTabUrl,
+} from '../shared/screenshot';
 import { initializeStorageDefaults, loadAppData } from '../shared/storage';
 import type {
+  CaptureViewportResult,
   CurrentDimensions,
   FrameOverhead,
   ResizePayload,
@@ -401,6 +407,111 @@ async function notifyTooltip(
   } catch {
     // ignore on restricted pages
   }
+}
+
+async function setTooltipCaptureVisibility(
+  tabId: number | undefined,
+  hidden: boolean
+): Promise<void> {
+  if (!tabId) return;
+  try {
+    await ext.tabs.sendMessage(tabId, {
+      type: 'SET_TOOLTIP_CAPTURE_VISIBILITY',
+      hidden,
+    } satisfies RuntimeMessage);
+  } catch {
+    // ignore if content script is unavailable on this tab
+  }
+}
+
+function isRestrictedCaptureError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /cannot be captured|missing host permission|activetab|cannot access|chrome:\/\/|edge:\/\/|about:|privileged|restricted/i.test(
+    msg
+  );
+}
+
+async function downloadScreenshotDataUrl(
+  dataUrl: string,
+  filename: string
+): Promise<number | undefined> {
+  if (isFirefox && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+    const blob = dataUrlToBlob(dataUrl);
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const downloadId = await ext.downloads.download({
+        url: objectUrl,
+        filename,
+        saveAs: false,
+      });
+      let cleanedUp = false;
+      const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        URL.revokeObjectURL(objectUrl);
+      };
+      const fallbackTimer = setTimeout(cleanup, 60_000);
+      if (ext.downloads?.onChanged) {
+        const listener = (delta: chrome.downloads.DownloadDelta) => {
+          if (delta.id !== downloadId) return;
+          const state = delta.state?.current;
+          if (state === 'complete' || state === 'interrupted') {
+            clearTimeout(fallbackTimer);
+            ext.downloads.onChanged.removeListener(listener);
+            cleanup();
+          }
+        };
+        ext.downloads.onChanged.addListener(listener);
+      }
+      return downloadId;
+    } catch (err) {
+      URL.revokeObjectURL(objectUrl);
+      throw err;
+    }
+  }
+
+  return ext.downloads.download({
+    url: dataUrl,
+    filename,
+    saveAs: false,
+  });
+}
+
+async function captureVisibleViewport(windowId?: number): Promise<CaptureViewportResult> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
+  if (win.id === undefined || !tab) {
+    throw new Error('RESTRICTED_PAGE');
+  }
+  if (isRestrictedTabUrl(tab.url)) {
+    throw new Error('RESTRICTED_PAGE');
+  }
+
+  const metrics = await queryTabMetrics(tab.id);
+  const width = metrics ? Math.round(metrics.innerWidth) : Math.round(tab.width ?? win.width ?? 0);
+  const height = metrics
+    ? Math.round(metrics.innerHeight)
+    : Math.round(tab.height ?? win.height ?? 0);
+
+  await setTooltipCaptureVisibility(tab.id, true);
+  let dataUrl: string;
+  try {
+    dataUrl = await ext.tabs.captureVisibleTab(win.id, { format: 'png' });
+  } catch (err) {
+    if (isRestrictedCaptureError(err)) {
+      throw new Error('RESTRICTED_PAGE');
+    }
+    throw err;
+  } finally {
+    await setTooltipCaptureVisibility(tab.id, false);
+  }
+
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+    throw new Error('CAPTURE_EMPTY');
+  }
+
+  const filename = buildScreenshotFilename({ url: tab.url, width, height });
+  const downloadId = await downloadScreenshotDataUrl(dataUrl, filename);
+  return { filename, downloadId, width, height };
 }
 
 async function getCurrentDimensions(
@@ -830,6 +941,8 @@ async function handleMessage(
       return undoResize(message.windowId ?? senderWindowId);
     case 'MAXIMIZE_WINDOW':
       return maximizeWindow(message.windowId ?? senderWindowId);
+    case 'CAPTURE_VIEWPORT':
+      return captureVisibleViewport(message.windowId ?? senderWindowId);
     default:
       return null;
   }
@@ -864,7 +977,11 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
   if (!message || typeof message !== 'object' || !('type' in message)) {
     return false;
   }
-  if (message.type === 'QUERY_PAGE_METRICS' || message.type === 'SHOW_TOOLTIP_HINT') {
+  if (
+    message.type === 'QUERY_PAGE_METRICS' ||
+    message.type === 'SHOW_TOOLTIP_HINT' ||
+    message.type === 'SET_TOOLTIP_CAPTURE_VISIBILITY'
+  ) {
     return false;
   }
   handleMessage(message, sender?.tab?.windowId)
@@ -889,6 +1006,10 @@ if (ext.commands?.onCommand) {
       }
       if (command === 'center-window') {
         await centerCurrentWindow();
+        return;
+      }
+      if (command === 'capture-viewport') {
+        await captureVisibleViewport();
         return;
       }
       const match = /^apply-preset-(\d+)$/.exec(command);

@@ -271,6 +271,32 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       sendResponse({ ok: true });
       return false;
     }
+    if (message.type === 'SET_TOOLTIP_CAPTURE_VISIBILITY') {
+      if (!hostEl) {
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (message.hidden) {
+        hostEl.style.visibility = 'hidden';
+        let responded = false;
+        const finish = () => {
+          if (responded) return;
+          responded = true;
+          sendResponse({ ok: true });
+        };
+        const fallbackTimer = window.setTimeout(finish, 80);
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            window.clearTimeout(fallbackTimer);
+            finish();
+          });
+        });
+        return true;
+      }
+      hostEl.style.visibility = '';
+      sendResponse({ ok: true });
+      return false;
+    }
     return false;
   });
 

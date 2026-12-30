@@ -28,5 +28,8 @@
   },
   "cmdPreset4": {
     "message": "应用第 4 个预设"
+  },
+  "cmdCaptureViewport": {
+    "message": "截取当前可视视口截图（PNG）"
   }
 }

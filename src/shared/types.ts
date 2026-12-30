@@ -123,6 +123,13 @@ export interface ExportBundle {
   settings: Settings;
 }
 
+export interface CaptureViewportResult {
+  filename: string;
+  downloadId?: number;
+  width: number;
+  height: number;
+}
+
 export type RuntimeMessage =
   | { type: 'GET_CURRENT_DIMENSIONS'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'APPLY_RESIZE'; payload: ResizePayload }
@@ -138,5 +145,7 @@ export type RuntimeMessage =
   | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'UNDO_RESIZE'; windowId?: number }
   | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
+  | { type: 'CAPTURE_VIEWPORT'; windowId?: number }
   | { type: 'QUERY_PAGE_METRICS' }
-  | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number };
+  | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number }
+  | { type: 'SET_TOOLTIP_CAPTURE_VISIBILITY'; hidden: boolean };

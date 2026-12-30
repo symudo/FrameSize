@@ -4,6 +4,7 @@ import { createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
 import { loadAppData, savePresets } from '../shared/storage';
 import type {
+  CaptureViewportResult,
   CurrentDimensions,
   Preset,
   ResizeTarget,
@@ -306,6 +307,11 @@ function applyStaticLabels(): void {
   setIconContent(btnCapture, createUiIcon('bookmark'));
   btnCapture.title = t('captureTitle');
 
+  const btnScreenshot = $<HTMLButtonElement>('btn-screenshot');
+  setIconContent(btnScreenshot, createUiIcon('camera'));
+  btnScreenshot.title = t('screenshotTitle');
+  btnScreenshot.setAttribute('aria-label', t('screenshot'));
+
   const btnSettings = $<HTMLButtonElement>('btn-settings');
   setIconContent(btnSettings, createUiIcon('settings'));
   btnSettings.title = t('settings');
@@ -406,6 +412,30 @@ function bindEvents(): void {
     const w = useVp ? currentDims.viewportWidth : currentDims.windowWidth;
     const h = useVp ? currentDims.viewportHeight : currentDims.windowHeight;
     await saveNewPreset(w, h, useVp ? 'viewport' : 'window');
+  });
+
+  const btnScreenshot = $<HTMLButtonElement>('btn-screenshot');
+  btnScreenshot.addEventListener('click', async () => {
+    if (btnScreenshot.disabled) return;
+    btnScreenshot.disabled = true;
+    try {
+      const windowId = await getPopupWindowId();
+      await sendBg<CaptureViewportResult>({
+        type: 'CAPTURE_VIEWPORT',
+        windowId,
+      });
+      showToast(t('screenshotSavedToast'));
+    } catch (err) {
+      console.error('[FrameSize]', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg === 'RESTRICTED_PAGE') {
+        showToast(t('screenshotRestrictedError'));
+      } else {
+        showToast(t('screenshotFailedError'));
+      }
+    } finally {
+      btnScreenshot.disabled = false;
+    }
   });
 
   $<HTMLButtonElement>('btn-settings').addEventListener('click', () => {
