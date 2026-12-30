@@ -6,6 +6,7 @@ import {
   computeTargetWindowSize,
   computeWindowPosition,
   isValidWorkArea,
+  MIN_WINDOW_SIZE,
   resolveDisplayWorkAreaForWindow,
 } from '../shared/geometry';
 import { initializeStorageDefaults, loadAppData } from '../shared/storage';
@@ -432,9 +433,6 @@ async function getCurrentDimensions(
     windowId: win.id ?? -1,
     windowWidth: win.width ?? 0,
     windowHeight: win.height ?? 0,
-    windowLeft: win.left ?? 0,
-    windowTop: win.top ?? 0,
-    windowState: win.state ?? 'normal',
     viewportWidth: metrics ? Math.round(metrics.innerWidth) : null,
     viewportHeight: metrics ? Math.round(metrics.innerHeight) : null,
     zoom,
@@ -618,11 +616,11 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
 
       if (Math.abs(errCssW) > 1 || Math.abs(errCssH) > 1) {
         const refinedW = Math.max(
-          200,
+          MIN_WINDOW_SIZE,
           Math.round((updatedWin.width ?? targetSize.width) + errCssW * effectiveZoom)
         );
         const refinedH = Math.max(
-          200,
+          MIN_WINDOW_SIZE,
           Math.round((updatedWin.height ?? targetSize.height) + errCssH * effectiveZoom)
         );
         const refinedPos = computeWindowPosition(

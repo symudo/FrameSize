@@ -1,9 +1,6 @@
 import type { LanguageSetting } from './types';
 
 const ZH_MESSAGES = {
-  appName: 'FrameSize',
-  viewport: '视口',
-  window: '窗口',
   currentWindow: '窗口',
   currentViewport: '视口',
   restrictedHint: '当前为浏览器内置页，视口尺寸将按估算值计算',
@@ -11,16 +8,12 @@ const ZH_MESSAGES = {
   centeredToast: '窗口已居中',
   resetZoomTitle: '点击恢复 100% 页面缩放',
   zoomResetToast: '页面缩放已恢复 100%',
-  rotate: '旋转',
   rotateTitle: '交换宽高（Alt+Shift+R）',
-  undo: '撤销',
   undoTitle: '恢复上一次窗口尺寸（Alt+Shift+Z）',
   maximize: '最大化',
-  capture: '保存当前',
   captureTitle: '将当前尺寸保存为新预设',
   settings: '设置',
   popOutTitle: '在独立无标签栏窗口中打开',
-  customResize: '自定义尺寸',
   width: '宽',
   height: '高',
   apply: '应用',
@@ -37,7 +30,6 @@ const ZH_MESSAGES = {
   screenScaleLabel: '缩放',
 
   // Options page
-  optionsSubtitle: '管理自定义尺寸预设、悬浮提示与跨设备同步',
   navPresets: '尺寸预设',
   navTooltip: '悬浮提示',
   navGeneral: '常规与快捷键',
@@ -135,9 +127,6 @@ const ZH_MESSAGES = {
 export type I18nKey = keyof typeof ZH_MESSAGES;
 
 const EN_MESSAGES: Record<I18nKey, string> = {
-  appName: 'FrameSize',
-  viewport: 'Viewport',
-  window: 'Window',
   currentWindow: 'Window',
   currentViewport: 'Viewport',
   restrictedHint: 'Browser internal page — viewport size is estimated',
@@ -145,16 +134,12 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   centeredToast: 'Window centered',
   resetZoomTitle: 'Click to reset page zoom to 100%',
   zoomResetToast: 'Page zoom reset to 100%',
-  rotate: 'Rotate',
   rotateTitle: 'Swap width & height (Alt+Shift+R)',
-  undo: 'Undo',
   undoTitle: 'Restore previous window size (Alt+Shift+Z)',
   maximize: 'Maximize',
-  capture: 'Save',
   captureTitle: 'Save current dimensions as a preset',
   settings: 'Settings',
   popOutTitle: 'Open tab in standalone popup window',
-  customResize: 'Custom Size',
   width: 'W',
   height: 'H',
   apply: 'Apply',
@@ -170,7 +155,6 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   screenLogicalLabel: 'Usable',
   screenScaleLabel: 'Scale',
 
-  optionsSubtitle: 'Manage custom presets, live resize tooltip, shortcuts, and sync',
   navPresets: 'Presets',
   navTooltip: 'Tooltip',
   navGeneral: 'General & Shortcuts',
@@ -265,7 +249,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   syncFallbackNotice: 'Sync storage quota exceeded; saved locally instead',
 };
 
-export function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {
+function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {
   if (setting === 'zh' || setting === 'en') return setting;
   const lang = typeof navigator !== 'undefined' ? navigator.language : 'en';
   return /^zh\b/i.test(lang) ? 'zh' : 'en';

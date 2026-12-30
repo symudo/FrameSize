@@ -45,12 +45,10 @@ export interface ScreenWorkArea {
   availTop: number;
   availWidth: number;
   availHeight: number;
-  screenWidth?: number;
-  screenHeight?: number;
   systemDpr?: number;
 }
 
-export interface DisplayBoundsLike {
+interface DisplayBoundsLike {
   left: number;
   top: number;
   width: number;
@@ -68,8 +66,6 @@ export interface SystemDisplayLike {
 export interface ViewportMetrics {
   innerWidth: number;
   innerHeight: number;
-  outerWidth: number;
-  outerHeight: number;
   screen: ScreenWorkArea;
 }
 
@@ -92,9 +88,6 @@ export interface CurrentDimensions {
   windowId: number;
   windowWidth: number;
   windowHeight: number;
-  windowLeft: number;
-  windowTop: number;
-  windowState: string;
   viewportWidth: number | null;
   viewportHeight: number | null;
   zoom: number;

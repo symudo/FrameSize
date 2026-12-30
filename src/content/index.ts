@@ -1,8 +1,9 @@
 import { DEFAULT_SETTINGS } from '../shared/defaults';
+import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
 import { loadAppData, STORAGE_KEYS } from '../shared/storage';
-import type { Preset, RuntimeMessage, ScreenWorkArea, Settings, ViewportMetrics } from '../shared/types';
+import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
 
 // 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
@@ -23,25 +24,10 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   let lastInnerH = window.innerHeight;
   let isReady = false;
 
-  const getScreenWorkArea = (): ScreenWorkArea => {
-    const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
-    return {
-      availLeft: typeof scr.availLeft === 'number' ? scr.availLeft : 0,
-      availTop: typeof scr.availTop === 'number' ? scr.availTop : 0,
-      availWidth: scr.availWidth || window.outerWidth,
-      availHeight: scr.availHeight || window.outerHeight,
-      screenWidth: scr.width || undefined,
-      screenHeight: scr.height || undefined,
-      systemDpr: window.devicePixelRatio || 1,
-    };
-  };
-
   const getMetrics = (): ViewportMetrics => ({
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
-    outerWidth: window.outerWidth,
-    outerHeight: window.outerHeight,
-    screen: getScreenWorkArea(),
+    screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
   });
 
   const ensureTooltipDom = (): HTMLDivElement => {
@@ -254,7 +240,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     void ext.runtime.sendMessage({
       type: 'APPLY_PRESET',
       presetId: matched.id,
-      screen: getScreenWorkArea(),
+      screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
     } satisfies RuntimeMessage);
   });
 

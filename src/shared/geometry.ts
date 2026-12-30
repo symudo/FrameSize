@@ -8,9 +8,9 @@ import type {
 } from './types';
 
 export const MIN_WINDOW_SIZE = 200;
-export const MAX_REASONABLE_OVERHEAD_X = 240;
-export const MAX_REASONABLE_OVERHEAD_Y = 360;
-export const MIN_AUTO_ZOOM = 0.25;
+const MAX_REASONABLE_OVERHEAD_X = 240;
+const MAX_REASONABLE_OVERHEAD_Y = 360;
+const MIN_AUTO_ZOOM = 0.25;
 
 /**
  * 计算浏览器窗口外框（工具栏、标签栏、边框）相对网页可视区的逻辑像素开销。
@@ -160,8 +160,6 @@ export function resolveDisplayWorkAreaForWindow(
     availTop: Math.round(chosen.workArea.top),
     availWidth: Math.round(chosen.workArea.width),
     availHeight: Math.round(chosen.workArea.height),
-    screenWidth: Math.round(chosen.bounds.width),
-    screenHeight: Math.round(chosen.bounds.height),
     systemDpr:
       typeof chosen.displayZoomFactor === 'number' && chosen.displayZoomFactor > 0
         ? chosen.displayZoomFactor

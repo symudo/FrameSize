@@ -12,7 +12,7 @@ export const ext: typeof chrome = globalScope.browser ?? globalScope.chrome;
 export const isFirefox =
   typeof navigator !== 'undefined' && /firefox/i.test(navigator.userAgent);
 
-export const isEdge =
+const isEdge =
   typeof navigator !== 'undefined' && /edg\//i.test(navigator.userAgent);
 
 /**
