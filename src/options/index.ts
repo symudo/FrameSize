@@ -3,6 +3,7 @@ import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
+import { reorderItems } from '../shared/reorder';
 import {
   getFocusableElements,
   getTabTrapTarget,
@@ -300,15 +301,107 @@ async function persistSettings(showMsg = true): Promise<{ usedFallback: boolean 
   return res;
 }
 
+type RowFocusControl = 'row' | 'move-up' | 'move-down' | 'edit' | 'delete';
+
+function announceReorder(title: string, newIndex: number, total: number): void {
+  const status = document.getElementById('reorder-status');
+  if (!status) return;
+  status.textContent = t('presetMovedAnnouncement')
+    .replace('{title}', title)
+    .replace('{pos}', String(newIndex + 1))
+    .replace('{total}', String(total));
+}
+
+let isReordering = false;
+
+async function movePresetTo(
+  fromIdx: number,
+  toIdx: number,
+  focusTarget?: { presetId: string; control: RowFocusControl }
+): Promise<void> {
+  if (isReordering) return;
+  const updated = reorderItems(presets, fromIdx, toIdx);
+  if (!updated) return;
+  isReordering = true;
+  try {
+    const moved = updated[toIdx];
+    presets = updated;
+    await persistPresets();
+    renderPresetTable();
+    announceReorder(moved.title, toIdx, presets.length);
+
+    if (focusTarget) {
+      const escapedId =
+        typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+          ? CSS.escape(focusTarget.presetId)
+          : focusTarget.presetId.replace(/"/g, '\\"');
+      const row = document.querySelector<HTMLLIElement>(
+        `#preset-table .preset-row[data-id="${escapedId}"]`
+      );
+      if (!row) return;
+      if (focusTarget.control === 'row') {
+        row.focus();
+        return;
+      }
+      const preferred = row.querySelector<HTMLButtonElement>(
+        `button[data-action="${focusTarget.control}"]`
+      );
+      if (preferred && !preferred.disabled) {
+        preferred.focus();
+        return;
+      }
+      const fallbackAction =
+        focusTarget.control === 'move-up'
+          ? 'move-down'
+          : focusTarget.control === 'move-down'
+            ? 'move-up'
+            : null;
+      const fallback = fallbackAction
+        ? row.querySelector<HTMLButtonElement>(`button[data-action="${fallbackAction}"]`)
+        : null;
+      if (fallback && !fallback.disabled) {
+        fallback.focus();
+      } else {
+        row.focus();
+      }
+    }
+  } finally {
+    isReordering = false;
+  }
+}
+
 function renderPresetTable(): void {
   const list = $<HTMLUListElement>('preset-table');
   list.textContent = '';
 
-  for (const preset of presets) {
+  for (let idx = 0; idx < presets.length; idx++) {
+    const preset = presets[idx];
     const li = document.createElement('li');
     li.className = 'preset-row';
     li.draggable = true;
+    li.tabIndex = 0;
     li.dataset.id = preset.id;
+
+    li.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (!ev.altKey || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+      if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+      ev.preventDefault();
+      ev.stopPropagation();
+
+      const currentIdx = presets.findIndex((p) => p.id === preset.id);
+      if (currentIdx < 0) return;
+      const targetIdx = ev.key === 'ArrowUp' ? currentIdx - 1 : currentIdx + 1;
+      if (targetIdx < 0 || targetIdx >= presets.length) return;
+
+      const activeBtn =
+        document.activeElement instanceof HTMLButtonElement
+          ? (document.activeElement.dataset.action as RowFocusControl | undefined)
+          : undefined;
+      void movePresetTo(currentIdx, targetIdx, {
+        presetId: preset.id,
+        control: activeBtn ?? 'row',
+      });
+    });
 
     li.addEventListener('dragstart', () => {
       dragSourceId = preset.id;
@@ -337,17 +430,12 @@ function renderPresetTable(): void {
       const fromIdx = presets.findIndex((p) => p.id === dragSourceId);
       const toIdx = presets.findIndex((p) => p.id === preset.id);
       if (fromIdx < 0 || toIdx < 0) return;
-
-      const updated = [...presets];
-      const [moved] = updated.splice(fromIdx, 1);
-      updated.splice(toIdx, 0, moved);
-      presets = updated;
-      await persistPresets();
-      renderPresetTable();
+      await movePresetTo(fromIdx, toIdx);
     });
 
     const grip = document.createElement('span');
     grip.className = 'drag-handle';
+    grip.setAttribute('aria-hidden', 'true');
     setIconContent(grip, createUiIcon('grip'));
 
     const icon = document.createElement('span');
@@ -392,12 +480,48 @@ function renderPresetTable(): void {
     const actions = document.createElement('div');
     actions.className = 'row-actions';
 
+    const moveUpBtn = document.createElement('button');
+    moveUpBtn.type = 'button';
+    moveUpBtn.className = 'icon-action';
+    moveUpBtn.dataset.action = 'move-up';
+    moveUpBtn.title = `${t('moveUp')} (Alt+↑)`;
+    moveUpBtn.setAttribute('aria-label', `${t('moveUp')}: ${preset.title}`);
+    moveUpBtn.disabled = idx === 0;
+    setIconContent(moveUpBtn, createUiIcon('arrowUp'));
+    moveUpBtn.addEventListener('click', () => {
+      const currentIdx = presets.findIndex((p) => p.id === preset.id);
+      if (currentIdx > 0) {
+        void movePresetTo(currentIdx, currentIdx - 1, {
+          presetId: preset.id,
+          control: 'move-up',
+        });
+      }
+    });
+
+    const moveDownBtn = document.createElement('button');
+    moveDownBtn.type = 'button';
+    moveDownBtn.className = 'icon-action';
+    moveDownBtn.dataset.action = 'move-down';
+    moveDownBtn.title = `${t('moveDown')} (Alt+↓)`;
+    moveDownBtn.setAttribute('aria-label', `${t('moveDown')}: ${preset.title}`);
+    moveDownBtn.disabled = idx === presets.length - 1;
+    setIconContent(moveDownBtn, createUiIcon('arrowDown'));
+    moveDownBtn.addEventListener('click', () => {
+      const currentIdx = presets.findIndex((p) => p.id === preset.id);
+      if (currentIdx >= 0 && currentIdx < presets.length - 1) {
+        void movePresetTo(currentIdx, currentIdx + 1, {
+          presetId: preset.id,
+          control: 'move-down',
+        });
+      }
+    });
+
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'icon-action';
     editBtn.dataset.action = 'edit';
     editBtn.title = t('edit');
-    editBtn.setAttribute('aria-label', `${t('edit')} ${preset.title}`);
+    editBtn.setAttribute('aria-label', `${t('edit')}: ${preset.title}`);
     setIconContent(editBtn, createUiIcon('edit'));
     editBtn.addEventListener('click', () => openPresetModal(preset));
 
@@ -406,7 +530,7 @@ function renderPresetTable(): void {
     delBtn.className = 'icon-action danger';
     delBtn.dataset.action = 'delete';
     delBtn.title = t('delete');
-    delBtn.setAttribute('aria-label', `${t('delete')} ${preset.title}`);
+    delBtn.setAttribute('aria-label', `${t('delete')}: ${preset.title}`);
     setIconContent(delBtn, createUiIcon('trash'));
     delBtn.addEventListener('click', async () => {
       presets = presets.filter((p) => p.id !== preset.id);
@@ -414,7 +538,7 @@ function renderPresetTable(): void {
       renderPresetTable();
     });
 
-    actions.append(editBtn, delBtn);
+    actions.append(moveUpBtn, moveDownBtn, editBtn, delBtn);
     li.append(grip, icon, main, actions);
     list.appendChild(li);
   }
