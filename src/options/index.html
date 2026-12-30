@@ -35,6 +35,7 @@
           </div>
           <div class="header-btns">
             <button type="button" class="btn-secondary" id="btn-reset-defaults">Reset Defaults</button>
+            <button type="button" class="btn-secondary" id="btn-browse-catalog">Browse Catalog</button>
             <button type="button" class="btn-primary" id="btn-add-preset">+ Add Preset</button>
           </div>
         </header>
@@ -274,6 +275,42 @@
           <button type="submit" class="btn-primary" id="btn-save-modal">Save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Device Catalog Modal -->
+  <div class="modal-backdrop hidden" id="catalog-modal">
+    <div class="modal modal-catalog" role="dialog" aria-modal="true" aria-labelledby="catalog-modal-title">
+      <div class="catalog-modal-head">
+        <div>
+          <div class="catalog-title-row">
+            <h2 id="catalog-modal-title">Device Catalog</h2>
+            <span class="catalog-count" id="catalog-count"></span>
+          </div>
+          <p class="catalog-subtitle" id="catalog-modal-subtitle"></p>
+        </div>
+        <button type="button" class="icon-action" id="btn-close-catalog"></button>
+      </div>
+
+      <div class="catalog-toolbar">
+        <div class="catalog-search-wrap">
+          <span class="catalog-search-icon" id="catalog-search-icon"></span>
+          <input
+            type="search"
+            id="catalog-search"
+            class="catalog-search-input"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="catalog-clear-btn hidden"
+            id="btn-clear-catalog-search"
+          ></button>
+        </div>
+        <div class="catalog-chips" id="catalog-categories" role="tablist"></div>
+      </div>
+
+      <ul class="catalog-list" id="catalog-list"></ul>
     </div>
   </div>
 

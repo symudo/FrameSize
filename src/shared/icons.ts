@@ -53,7 +53,11 @@ export type UiIconName =
   | 'popOut'
   | 'grip'
   | 'edit'
-  | 'trash';
+  | 'trash'
+  | 'search'
+  | 'close'
+  | 'check'
+  | 'catalog';
 
 const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
@@ -150,6 +154,31 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       { tag: 'path', attrs: { d: 'M10 11v6' } },
       { tag: 'path', attrs: { d: 'M14 11v6' } },
       { tag: 'path', attrs: { d: 'M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' } },
+    ],
+  },
+  search: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '11', cy: '11', r: '7' } },
+      { tag: 'line', attrs: { x1: '20', y1: '20', x2: '16.2', y2: '16.2' } },
+    ],
+  },
+  close: {
+    strokeWidth: '2',
+    shapes: [
+      { tag: 'line', attrs: { x1: '18', y1: '6', x2: '6', y2: '18' } },
+      { tag: 'line', attrs: { x1: '6', y1: '6', x2: '18', y2: '18' } },
+    ],
+  },
+  check: {
+    strokeWidth: '2.1',
+    shapes: [{ tag: 'polyline', attrs: { points: '20 6 9 17 4 12' } }],
+  },
+  catalog: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '3', width: '7', height: '7', rx: '1.5' } },
+      { tag: 'rect', attrs: { x: '14', y: '3', width: '7', height: '7', rx: '1.5' } },
+      { tag: 'rect', attrs: { x: '3', y: '14', width: '7', height: '7', rx: '1.5' } },
+      { tag: 'rect', attrs: { x: '14', y: '14', width: '7', height: '7', rx: '1.5' } },
     ],
   },
 };

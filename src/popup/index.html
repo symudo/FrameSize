@@ -48,6 +48,23 @@
       <div class="section-head">
         <span class="section-title" id="lbl-presets">Presets</span>
       </div>
+      <div class="preset-filter-bar">
+        <div class="search-box">
+          <span class="search-icon" id="popup-search-icon"></span>
+          <input
+            type="search"
+            id="preset-search"
+            class="search-input"
+            autocomplete="off"
+          />
+          <button
+            type="button"
+            class="search-clear-btn hidden"
+            id="btn-clear-search"
+          ></button>
+        </div>
+        <div class="category-chips" id="popup-category-chips" role="tablist"></div>
+      </div>
       <ul class="preset-list" id="preset-list"></ul>
     </section>
 

@@ -1,3 +1,8 @@
+import {
+  CATALOG_CATEGORIES,
+  filterPresets,
+  type CatalogCategory,
+} from '../shared/catalog';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge } from '../shared/geometry';
 import { createTranslator, type I18nKey } from '../shared/i18n';
@@ -17,6 +22,8 @@ let settings!: Settings;
 let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let kbdFocusIndex = -1;
+let popupSearchQuery = '';
+let popupCategory: CatalogCategory = 'all';
 let popupWindowId: number | undefined;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let toastTimer: number | null = null;
@@ -154,11 +161,65 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   renderPresets();
 }
 
+function getFilteredPresets(): Preset[] {
+  return filterPresets(presets, popupSearchQuery, popupCategory);
+}
+
+function getCategoryLabel(cat: CatalogCategory): string {
+  switch (cat) {
+    case 'mobile':
+      return t('iconMobile');
+    case 'tablet':
+      return t('iconTablet');
+    case 'laptop':
+      return t('iconLaptop');
+    case 'desktop':
+      return t('iconDesktop');
+    default:
+      return t('categoryAll');
+  }
+}
+
+function renderCategoryChips(): void {
+  const container = $<HTMLDivElement>('popup-category-chips');
+  container.textContent = '';
+
+  for (const cat of CATALOG_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cat-chip${popupCategory === cat ? ' active' : ''}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(popupCategory === cat));
+    btn.dataset.category = cat;
+    btn.textContent = getCategoryLabel(cat);
+    btn.addEventListener('click', () => {
+      popupCategory = cat;
+      kbdFocusIndex = -1;
+      renderCategoryChips();
+      renderPresets();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function clearPopupFilters(): void {
+  popupSearchQuery = '';
+  popupCategory = 'all';
+  kbdFocusIndex = -1;
+  const searchInput = $<HTMLInputElement>('preset-search');
+  searchInput.value = '';
+  renderCategoryChips();
+  renderPresets();
+}
+
 function renderPresets(): void {
   const list = $<HTMLUListElement>('preset-list');
+  const clearSearchBtn = $<HTMLButtonElement>('btn-clear-search');
+  clearSearchBtn.classList.toggle('hidden', popupSearchQuery.length === 0);
   list.textContent = '';
 
   if (presets.length === 0) {
+    kbdFocusIndex = -1;
     const empty = document.createElement('li');
     empty.className = 'empty-state';
     empty.textContent = t('emptyPresets');
@@ -166,7 +227,34 @@ function renderPresets(): void {
     return;
   }
 
-  presets.forEach((preset, idx) => {
+  const filtered = getFilteredPresets();
+  if (filtered.length === 0) {
+    kbdFocusIndex = -1;
+    const empty = document.createElement('li');
+    empty.className = 'empty-state';
+
+    const msg = document.createElement('span');
+    msg.textContent = t('emptyFilteredPresets');
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'empty-clear-btn';
+    clearBtn.textContent = t('clearFilters');
+    clearBtn.addEventListener('click', () => {
+      clearPopupFilters();
+      $<HTMLInputElement>('preset-search').focus();
+    });
+
+    empty.append(msg, clearBtn);
+    list.appendChild(empty);
+    return;
+  }
+
+  if (kbdFocusIndex >= filtered.length) {
+    kbdFocusIndex = filtered.length - 1;
+  }
+
+  filtered.forEach((preset, idx) => {
     const li = document.createElement('li');
     li.className = 'preset-item';
     if (isPresetMatchingCurrent(preset)) {
@@ -320,6 +408,18 @@ function applyStaticLabels(): void {
   $<HTMLSpanElement>('lbl-w').textContent = t('width');
   $<HTMLSpanElement>('lbl-h').textContent = t('height');
   $<HTMLButtonElement>('btn-apply').textContent = t('apply');
+
+  setIconContent($<HTMLSpanElement>('popup-search-icon'), createUiIcon('search'));
+  const searchInput = $<HTMLInputElement>('preset-search');
+  searchInput.placeholder = t('popupSearchPlaceholder');
+  searchInput.setAttribute('aria-label', t('popupSearchPlaceholder'));
+
+  const clearSearchBtn = $<HTMLButtonElement>('btn-clear-search');
+  clearSearchBtn.title = t('clearSearch');
+  clearSearchBtn.setAttribute('aria-label', t('clearSearch'));
+  setIconContent(clearSearchBtn, createUiIcon('close'));
+
+  renderCategoryChips();
 }
 
 function bindStepKeys(input: HTMLInputElement): void {
@@ -422,40 +522,78 @@ function bindEvents(): void {
     });
   }
 
+  const searchInput = $<HTMLInputElement>('preset-search');
+  searchInput.addEventListener('input', () => {
+    popupSearchQuery = searchInput.value;
+    kbdFocusIndex = -1;
+    renderPresets();
+  });
+
+  $<HTMLButtonElement>('btn-clear-search').addEventListener('click', () => {
+    popupSearchQuery = '';
+    searchInput.value = '';
+    kbdFocusIndex = -1;
+    renderPresets();
+    searchInput.focus();
+  });
+
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
   bindStepKeys(wInput);
   bindStepKeys(hInput);
 
-  // 键盘流：未聚焦输入框时可用 ↑ / ↓ 选择预设，Enter 应用
+  // 键盘流：支持在搜索框或列表中使用 ↑ / ↓ 选择过滤后的预设，Enter 应用，Esc 先清空搜索词
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
-    if (presets.length === 0) return;
     const activeEl = document.activeElement as HTMLElement | null;
+    const isSearchFocused = activeEl === searchInput;
+
+    if (ev.key === 'Escape' && popupSearchQuery.length > 0) {
+      ev.preventDefault();
+      popupSearchQuery = '';
+      searchInput.value = '';
+      kbdFocusIndex = -1;
+      renderPresets();
+      return;
+    }
+
     const activeTag = activeEl?.tagName;
-    if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
+    if (
+      !isSearchFocused &&
+      (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT')
+    ) {
+      return;
+    }
+
+    const filtered = getFilteredPresets();
+    if (filtered.length === 0) return;
 
     if (ev.key === 'ArrowDown') {
       ev.preventDefault();
       if (activeTag === 'BUTTON') activeEl?.blur();
-      kbdFocusIndex = (kbdFocusIndex + 1) % presets.length;
+      kbdFocusIndex = (kbdFocusIndex + 1) % filtered.length;
       renderPresets();
       const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
       item?.scrollIntoView({ block: 'nearest' });
     } else if (ev.key === 'ArrowUp') {
       ev.preventDefault();
       if (activeTag === 'BUTTON') activeEl?.blur();
-      kbdFocusIndex = kbdFocusIndex <= 0 ? presets.length - 1 : kbdFocusIndex - 1;
+      kbdFocusIndex = kbdFocusIndex <= 0 ? filtered.length - 1 : kbdFocusIndex - 1;
       renderPresets();
       const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
       item?.scrollIntoView({ block: 'nearest' });
-    } else if (
-      ev.key === 'Enter' &&
-      activeTag !== 'BUTTON' &&
-      kbdFocusIndex >= 0 &&
-      kbdFocusIndex < presets.length
-    ) {
-      ev.preventDefault();
-      void applyPreset(presets[kbdFocusIndex].id, false);
+    } else if (ev.key === 'Enter') {
+      if (isSearchFocused) {
+        const targetIdx = kbdFocusIndex >= 0 && kbdFocusIndex < filtered.length ? kbdFocusIndex : 0;
+        ev.preventDefault();
+        void applyPreset(filtered[targetIdx].id, false);
+      } else if (
+        activeTag !== 'BUTTON' &&
+        kbdFocusIndex >= 0 &&
+        kbdFocusIndex < filtered.length
+      ) {
+        ev.preventDefault();
+        void applyPreset(filtered[kbdFocusIndex].id, false);
+      }
     }
   });
 

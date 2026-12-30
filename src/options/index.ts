@@ -1,3 +1,12 @@
+import {
+  CATALOG_CATEGORIES,
+  createPresetFromCatalogDevice,
+  DEVICE_CATALOG,
+  filterCatalogDevices,
+  isCatalogDeviceAdded,
+  type CatalogCategory,
+  type CatalogDevice,
+} from '../shared/catalog';
 import { DEFAULT_PRESETS } from '../shared/defaults';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { normalizeShortcutFromEvent } from '../shared/geometry';
@@ -29,6 +38,8 @@ let editingPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let toastTimer: number | null = null;
+let catalogQuery = '';
+let catalogCategory: CatalogCategory = 'all';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -92,6 +103,10 @@ function renderI18n(): void {
   $<HTMLHeadingElement>('heading-presets').textContent = t('navPresets');
   $<HTMLParagraphElement>('subtitle-drag').textContent = t('dragToReorder');
   $<HTMLButtonElement>('btn-reset-defaults').textContent = t('resetDefaults');
+  const browseCatalogBtn = $<HTMLButtonElement>('btn-browse-catalog');
+  const browseLabel = document.createElement('span');
+  browseLabel.textContent = t('browseCatalog');
+  browseCatalogBtn.replaceChildren(createUiIcon('catalog'), browseLabel);
   $<HTMLButtonElement>('btn-add-preset').textContent = `+ ${t('addPreset')}`;
 
   // Tooltip section
@@ -216,6 +231,195 @@ function renderI18n(): void {
   );
 
   renderIconPicker();
+
+  // Catalog modal static labels
+  $<HTMLHeadingElement>('catalog-modal-title').textContent = t('catalogTitle');
+  $<HTMLParagraphElement>('catalog-modal-subtitle').textContent = t('catalogSubtitle');
+  $<HTMLInputElement>('catalog-search').placeholder = t('catalogSearchPlaceholder');
+  setIconContent($<HTMLSpanElement>('catalog-search-icon'), createUiIcon('search'));
+
+  const closeCatalogBtn = $<HTMLButtonElement>('btn-close-catalog');
+  closeCatalogBtn.title = t('close');
+  closeCatalogBtn.setAttribute('aria-label', t('close'));
+  setIconContent(closeCatalogBtn, createUiIcon('close'));
+
+  const clearCatalogSearchBtn = $<HTMLButtonElement>('btn-clear-catalog-search');
+  clearCatalogSearchBtn.title = t('clearSearch');
+  clearCatalogSearchBtn.setAttribute('aria-label', t('clearSearch'));
+  setIconContent(clearCatalogSearchBtn, createUiIcon('close'));
+
+  renderCatalogCategories();
+  renderCatalogList();
+}
+
+function getCategoryLabel(cat: CatalogCategory): string {
+  switch (cat) {
+    case 'mobile':
+      return t('iconMobile');
+    case 'tablet':
+      return t('iconTablet');
+    case 'laptop':
+      return t('iconLaptop');
+    case 'desktop':
+      return t('iconDesktop');
+    default:
+      return t('categoryAll');
+  }
+}
+
+function renderCatalogCategories(): void {
+  const container = $<HTMLDivElement>('catalog-categories');
+  container.textContent = '';
+
+  for (const cat of CATALOG_CATEGORIES) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `cat-chip${catalogCategory === cat ? ' active' : ''}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(catalogCategory === cat));
+    btn.dataset.category = cat;
+    btn.textContent = getCategoryLabel(cat);
+    btn.addEventListener('click', () => {
+      catalogCategory = cat;
+      renderCatalogCategories();
+      renderCatalogList();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function renderCatalogList(): void {
+  const list = $<HTMLUListElement>('catalog-list');
+  const countEl = $<HTMLSpanElement>('catalog-count');
+  const clearBtn = $<HTMLButtonElement>('btn-clear-catalog-search');
+
+  clearBtn.classList.toggle('hidden', catalogQuery.length === 0);
+
+  const filtered = filterCatalogDevices(DEVICE_CATALOG, catalogQuery, catalogCategory);
+  countEl.textContent = `${filtered.length} ${t('catalogCountSuffix')}`;
+  list.textContent = '';
+
+  if (filtered.length === 0) {
+    const empty = document.createElement('li');
+    empty.className = 'catalog-empty';
+
+    const msg = document.createElement('p');
+    msg.textContent = t('catalogEmpty');
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'btn-secondary btn-sm';
+    resetBtn.textContent = t('clearFilters');
+    resetBtn.addEventListener('click', () => {
+      catalogQuery = '';
+      catalogCategory = 'all';
+      $<HTMLInputElement>('catalog-search').value = '';
+      renderCatalogCategories();
+      renderCatalogList();
+      $<HTMLInputElement>('catalog-search').focus();
+    });
+
+    empty.append(msg, resetBtn);
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const device of filtered) {
+    const li = document.createElement('li');
+    li.className = 'catalog-row';
+
+    const iconWrap = document.createElement('span');
+    iconWrap.className = 'row-icon';
+    setIconContent(iconWrap, createDeviceIcon(device.icon));
+
+    const main = document.createElement('div');
+    main.className = 'catalog-row-main';
+
+    const title = document.createElement('div');
+    title.className = 'catalog-row-title';
+    title.textContent = device.title;
+    title.title = device.title;
+
+    const meta = document.createElement('div');
+    meta.className = 'catalog-row-meta';
+
+    const dims = document.createElement('span');
+    dims.textContent = `${device.width} × ${device.height}`;
+    meta.appendChild(dims);
+
+    const badge = document.createElement('span');
+    badge.className = `badge ${device.target === 'viewport' ? 'badge-vp' : 'badge-win'}`;
+    badge.textContent = device.target === 'viewport' ? 'Viewport' : 'Window';
+    meta.appendChild(badge);
+
+    const brand = document.createElement('span');
+    brand.className = 'catalog-brand';
+    brand.textContent = device.brand;
+    meta.appendChild(brand);
+
+    main.append(title, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'catalog-row-actions';
+
+    const customizeBtn = document.createElement('button');
+    customizeBtn.type = 'button';
+    customizeBtn.className = 'btn-secondary btn-sm';
+    customizeBtn.textContent = t('catalogCustomize');
+    customizeBtn.addEventListener('click', () => {
+      closeCatalogModal();
+      openPresetModal(createPresetFromCatalogDevice(device, presets), true);
+    });
+    actions.appendChild(customizeBtn);
+
+    const added = isCatalogDeviceAdded(device, presets);
+    if (added) {
+      const addedBtn = document.createElement('button');
+      addedBtn.type = 'button';
+      addedBtn.className = 'btn-added';
+      addedBtn.disabled = true;
+      const addedLabel = document.createElement('span');
+      addedLabel.textContent = t('catalogAdded');
+      addedBtn.append(createUiIcon('check'), addedLabel);
+      actions.appendChild(addedBtn);
+    } else {
+      const addBtn = document.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'btn-primary btn-sm';
+      addBtn.textContent = `+ ${t('catalogAdd')}`;
+      addBtn.addEventListener('click', async () => {
+        await addCatalogDevice(device);
+      });
+      actions.appendChild(addBtn);
+    }
+
+    li.append(iconWrap, main, actions);
+    list.appendChild(li);
+  }
+}
+
+async function addCatalogDevice(device: CatalogDevice): Promise<void> {
+  if (isCatalogDeviceAdded(device, presets)) {
+    renderCatalogList();
+    return;
+  }
+  const newPreset = createPresetFromCatalogDevice(device, presets);
+  presets = [...presets, newPreset];
+  await persistPresets();
+  renderPresetTable();
+  renderCatalogList();
+  showToast(t('catalogAddedToast'));
+}
+
+function openCatalogModal(): void {
+  renderCatalogCategories();
+  renderCatalogList();
+  $<HTMLDivElement>('catalog-modal').classList.remove('hidden');
+  $<HTMLInputElement>('catalog-search').focus();
+}
+
+function closeCatalogModal(): void {
+  $<HTMLDivElement>('catalog-modal').classList.add('hidden');
 }
 
 function renderIconPicker(): void {
@@ -394,9 +598,10 @@ function renderPresetTable(): void {
   }
 }
 
-function openPresetModal(preset?: Preset): void {
-  editingPresetId = preset ? preset.id : null;
-  $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
+function openPresetModal(preset?: Preset, isNew = false): void {
+  editingPresetId = preset && !isNew ? preset.id : null;
+  $<HTMLHeadingElement>('modal-title').textContent =
+    preset && !isNew ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
   $<HTMLInputElement>('f-width').value =
@@ -445,7 +650,48 @@ function bindEvents(): void {
     });
   }
 
+  $<HTMLButtonElement>('btn-browse-catalog').addEventListener('click', () => openCatalogModal());
   $<HTMLButtonElement>('btn-add-preset').addEventListener('click', () => openPresetModal());
+
+  $<HTMLButtonElement>('btn-close-catalog').addEventListener('click', closeCatalogModal);
+  $<HTMLDivElement>('catalog-modal').addEventListener('click', (ev) => {
+    if (ev.target === $<HTMLDivElement>('catalog-modal')) {
+      closeCatalogModal();
+    }
+  });
+
+  const catalogSearchInput = $<HTMLInputElement>('catalog-search');
+  catalogSearchInput.addEventListener('input', () => {
+    catalogQuery = catalogSearchInput.value;
+    renderCatalogList();
+  });
+
+  $<HTMLButtonElement>('btn-clear-catalog-search').addEventListener('click', () => {
+    catalogQuery = '';
+    catalogSearchInput.value = '';
+    renderCatalogList();
+    catalogSearchInput.focus();
+  });
+
+  document.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (ev.key !== 'Escape') return;
+    const catalogModal = $<HTMLDivElement>('catalog-modal');
+    if (!catalogModal.classList.contains('hidden')) {
+      if (catalogQuery.length > 0 && document.activeElement === catalogSearchInput) {
+        ev.preventDefault();
+        catalogQuery = '';
+        catalogSearchInput.value = '';
+        renderCatalogList();
+        return;
+      }
+      closeCatalogModal();
+      return;
+    }
+    const presetModal = $<HTMLDivElement>('preset-modal');
+    if (!presetModal.classList.contains('hidden')) {
+      closePresetModal();
+    }
+  });
 
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
     if (!window.confirm(t('resetDefaultsConfirm'))) return;
