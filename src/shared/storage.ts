@@ -268,6 +268,41 @@ export async function saveSettings(settings: Settings): Promise<{ usedFallback: 
   return { usedFallback: false };
 }
 
+/**
+ * 原子开启云同步：先将当前 presets 与 settings 一次性写入 storage.sync，
+ * 成功后才开启本地 syncEnabled；若配额超限或失败，不污染云端并保持本地关闭。
+ */
+export async function enableCloudSync(
+  presets: Preset[],
+  settings: Settings
+): Promise<{ usedFallback: boolean }> {
+  const nextSettings: Settings = { ...settings, syncEnabled: true };
+  if (!ext.storage.sync) {
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: true,
+      [KEY_SETTINGS]: nextSettings,
+      [KEY_PRESETS]: presets,
+    });
+    return { usedFallback: false };
+  }
+
+  try {
+    await ext.storage.sync.set({
+      [KEY_PRESETS]: presets,
+      [KEY_SETTINGS]: nextSettings,
+    });
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: true,
+      [KEY_SETTINGS]: nextSettings,
+      [KEY_PRESETS]: presets,
+    });
+    return { usedFallback: false };
+  } catch {
+    await disableSyncLocal(settings);
+    return { usedFallback: true };
+  }
+}
+
 export async function initializeStorageDefaults(): Promise<void> {
   const { presets, settings } = await loadAppData();
   const localCheck = await ext.storage.local.get([KEY_PRESETS, KEY_SETTINGS]);

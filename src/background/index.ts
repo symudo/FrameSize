@@ -1,4 +1,3 @@
-import { DEFAULT_OVERHEAD } from '../shared/defaults';
 import { ext, getSessionStorage } from '../shared/ext';
 import {
   computeAutoZoomForViewport,
@@ -21,16 +20,22 @@ import type {
   Settings,
   SystemDisplayLike,
   ViewportMetrics,
-  WindowSnapshot,
 } from '../shared/types';
-
-interface SessionState {
-  overhead: FrameOverhead;
-  hasOverhead: boolean;
-  screen?: ScreenWorkArea;
-  undoMap: Record<string, WindowSnapshot[]>;
-  autoZoomMap: Record<string, number>;
-}
+import {
+  appendUndoSnapshotToStack,
+  autoZoomTabKey,
+  clearAutoZoomOriginIfMatches,
+  clearTabAutoZoomOrigin,
+  clearWindowUndoHistory,
+  commitSessionChanges,
+  popUndoSnapshot,
+  pushUndoSnapshot,
+  readSessionState,
+  SESSION_OVERHEAD_KEY,
+  SESSION_SCREEN_KEY,
+  type SessionState,
+  undoWindowKey,
+} from './session';
 
 interface PreloadedResizeContext {
   win: chrome.windows.Window;
@@ -46,12 +51,6 @@ interface ApplyResizeOptions {
   settings?: Settings;
   preloaded?: PreloadedResizeContext;
 }
-
-const SESSION_HISTORY_KEY = 'framesize_undo_history';
-const SESSION_OVERHEAD_KEY = 'framesize_overhead_cache';
-const SESSION_SCREEN_KEY = 'framesize_screen_cache';
-const SESSION_AUTO_ZOOM_KEY = 'framesize_auto_zoom_tabs';
-const MAX_HISTORY_PER_WINDOW = 10;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -174,56 +173,6 @@ function areOverheadsEqual(a: FrameOverhead | null, b: FrameOverhead): boolean {
   return a !== null && a.dx === b.dx && a.dy === b.dy;
 }
 
-async function readSessionState(): Promise<SessionState> {
-  try {
-    const store = await getSessionStorage().get([
-      SESSION_OVERHEAD_KEY,
-      SESSION_SCREEN_KEY,
-      SESSION_HISTORY_KEY,
-      SESSION_AUTO_ZOOM_KEY,
-    ]);
-    const rawOverhead = store[SESSION_OVERHEAD_KEY] as FrameOverhead | undefined;
-    const hasOverhead =
-      Boolean(rawOverhead) &&
-      typeof rawOverhead?.dx === 'number' &&
-      typeof rawOverhead?.dy === 'number';
-    const rawScreen = store[SESSION_SCREEN_KEY] as ScreenWorkArea | undefined;
-    const rawUndo = store[SESSION_HISTORY_KEY];
-    const rawAutoZoom = store[SESSION_AUTO_ZOOM_KEY];
-
-    return {
-      overhead: hasOverhead ? rawOverhead! : { ...DEFAULT_OVERHEAD },
-      hasOverhead,
-      screen: isValidWorkArea(rawScreen) ? rawScreen : undefined,
-      undoMap:
-        rawUndo && typeof rawUndo === 'object'
-          ? (rawUndo as Record<string, WindowSnapshot[]>)
-          : {},
-      autoZoomMap:
-        rawAutoZoom && typeof rawAutoZoom === 'object'
-          ? (rawAutoZoom as Record<string, number>)
-          : {},
-    };
-  } catch {
-    return {
-      overhead: { ...DEFAULT_OVERHEAD },
-      hasOverhead: false,
-      screen: undefined,
-      undoMap: {},
-      autoZoomMap: {},
-    };
-  }
-}
-
-async function writeSessionUpdates(updates: Record<string, unknown>): Promise<void> {
-  if (Object.keys(updates).length === 0) return;
-  try {
-    await getSessionStorage().set(updates);
-  } catch {
-    // ignore
-  }
-}
-
 function mergeWorkArea(
   sysArea: ScreenWorkArea | null,
   cachedScreen: ScreenWorkArea | undefined,
@@ -277,114 +226,6 @@ export async function resolveWorkArea(
     await setCachedScreen(merged);
   }
   return merged;
-}
-
-async function getAutoZoomMap(): Promise<Record<string, number>> {
-  try {
-    const store = await getSessionStorage().get(SESSION_AUTO_ZOOM_KEY);
-    const map = store[SESSION_AUTO_ZOOM_KEY];
-    if (map && typeof map === 'object') {
-      return map as Record<string, number>;
-    }
-  } catch {
-    // ignore
-  }
-  return {};
-}
-
-async function popAutoZoomOrigin(tabId: number): Promise<number | null> {
-  const map = await getAutoZoomMap();
-  const key = String(tabId);
-  const prev = map[key];
-  if (prev === undefined) return null;
-  delete map[key];
-  try {
-    await getSessionStorage().set({ [SESSION_AUTO_ZOOM_KEY]: map });
-  } catch {
-    // ignore
-  }
-  return prev;
-}
-
-async function getUndoMap(): Promise<Record<string, WindowSnapshot[]>> {
-  try {
-    const store = await getSessionStorage().get(SESSION_HISTORY_KEY);
-    const map = store[SESSION_HISTORY_KEY];
-    if (map && typeof map === 'object') {
-      return map as Record<string, WindowSnapshot[]>;
-    }
-  } catch {
-    // ignore
-  }
-  return {};
-}
-
-function appendUndoSnapshot(
-  undoMap: Record<string, WindowSnapshot[]>,
-  win: chrome.windows.Window,
-  tabId?: number,
-  zoom?: number
-): { changed: boolean; canUndo: boolean } {
-  if (win.id === undefined) return { changed: false, canUndo: false };
-  const snapshot: WindowSnapshot = {
-    width: win.width ?? 1280,
-    height: win.height ?? 800,
-    left: win.left ?? 0,
-    top: win.top ?? 0,
-    state: win.state ?? 'normal',
-    tabId,
-    zoom,
-  };
-  const key = String(win.id);
-  const stack = Array.isArray(undoMap[key]) ? undoMap[key] : [];
-  const last = stack[stack.length - 1];
-  if (
-    last &&
-    last.width === snapshot.width &&
-    last.height === snapshot.height &&
-    last.left === snapshot.left &&
-    last.top === snapshot.top &&
-    last.state === snapshot.state &&
-    last.zoom === snapshot.zoom
-  ) {
-    return { changed: false, canUndo: stack.length > 0 };
-  }
-  stack.push(snapshot);
-  if (stack.length > MAX_HISTORY_PER_WINDOW) {
-    stack.shift();
-  }
-  undoMap[key] = stack;
-  return { changed: true, canUndo: stack.length > 0 };
-}
-
-async function pushUndoSnapshot(
-  win: chrome.windows.Window,
-  tabId?: number,
-  zoom?: number
-): Promise<void> {
-  if (win.id === undefined) return;
-  const map = await getUndoMap();
-  const { changed } = appendUndoSnapshot(map, win, tabId, zoom);
-  if (!changed) return;
-  try {
-    await getSessionStorage().set({ [SESSION_HISTORY_KEY]: map });
-  } catch {
-    // ignore
-  }
-}
-
-async function popUndoSnapshot(windowId: number): Promise<WindowSnapshot | null> {
-  const map = await getUndoMap();
-  const key = String(windowId);
-  const stack = Array.isArray(map[key]) ? map[key] : [];
-  const snap = stack.pop() ?? null;
-  map[key] = stack;
-  try {
-    await getSessionStorage().set({ [SESSION_HISTORY_KEY]: map });
-  } catch {
-    // ignore
-  }
-  return snap;
 }
 
 /**
@@ -490,7 +331,7 @@ export async function getCurrentDimensions(
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
-    readSessionState(),
+    readSessionState(win.id, tab?.id),
   ]);
 
   const resolvedScreen = mergeWorkArea(sysArea, sessionState.screen, hintScreen, metrics?.screen, zoom);
@@ -512,10 +353,9 @@ export async function getCurrentDimensions(
     }
   }
 
-  await writeSessionUpdates(sessionUpdates);
+  await commitSessionChanges(sessionUpdates);
 
-  const undoStack = win.id !== undefined ? sessionState.undoMap[String(win.id)] : undefined;
-  const canUndo = Array.isArray(undoStack) && undoStack.length > 0;
+  const canUndo = sessionState.undoStack.length > 0;
   const pageStatus = resolvePageStatus(tab?.url, metrics !== null);
 
   return {
@@ -557,7 +397,7 @@ export async function applyResize(
         queryTabMetrics(tab?.id),
         getTabZoom(tab?.id),
         getSystemDisplayWorkArea(win),
-        readSessionState(),
+        readSessionState(win.id, tab?.id),
         options?.settings ? Promise.resolve(options.settings) : loadSettings(),
       ]);
 
@@ -641,14 +481,15 @@ export async function applyResize(
   }
 
   const preSessionUpdates: Record<string, unknown> = {};
+  const preSessionRemovals: string[] = [];
   if (workArea && isValidWorkArea(workArea) && !areWorkAreasEqual(workArea, sessionState.screen)) {
     preSessionUpdates[SESSION_SCREEN_KEY] = workArea;
   }
 
   // 记录撤销快照（含当前 zoom，便于撤销时同步恢复缩放）
-  const undoResult = appendUndoSnapshot(sessionState.undoMap, win, tab?.id, zoom);
+  const undoResult = appendUndoSnapshotToStack(sessionState.undoStack, win, tab?.id, zoom);
   if (undoResult.changed) {
-    preSessionUpdates[SESSION_HISTORY_KEY] = sessionState.undoMap;
+    preSessionUpdates[undoWindowKey(win.id)] = undoResult.nextStack;
   }
   const canUndo = undoResult.canUndo;
 
@@ -683,11 +524,10 @@ export async function applyResize(
         ? computeAutoZoomForViewport(payload.width, payload.height, workArea, overhead)
         : null;
 
-    const tabKey = String(tab.id);
+    const zKey = autoZoomTabKey(tab.id);
     if (fitZoom !== null) {
-      if (sessionState.autoZoomMap[tabKey] === undefined) {
-        sessionState.autoZoomMap[tabKey] = zoom;
-        preSessionUpdates[SESSION_AUTO_ZOOM_KEY] = sessionState.autoZoomMap;
+      if (sessionState.autoZoomOrigin === undefined) {
+        preSessionUpdates[zKey] = zoom;
       }
       if (Math.abs(fitZoom - zoom) > 0.005) {
         pendingZoomTarget = fitZoom;
@@ -695,10 +535,9 @@ export async function applyResize(
       } else {
         autoZoomApplied = true;
       }
-    } else if (sessionState.autoZoomMap[tabKey] !== undefined) {
-      const originZoom = sessionState.autoZoomMap[tabKey];
-      delete sessionState.autoZoomMap[tabKey];
-      preSessionUpdates[SESSION_AUTO_ZOOM_KEY] = sessionState.autoZoomMap;
+    } else if (sessionState.autoZoomOrigin !== undefined) {
+      const originZoom = sessionState.autoZoomOrigin;
+      preSessionRemovals.push(zKey);
       if (Math.abs(originZoom - zoom) > 0.005) {
         pendingZoomTarget = originZoom;
       }
@@ -706,7 +545,7 @@ export async function applyResize(
   }
 
   // 合并提交所有 resize 前会话存储写入（确保 autoZoom 原始值在 setTabZoom 之前落盘）
-  await writeSessionUpdates(preSessionUpdates);
+  await commitSessionChanges(preSessionUpdates, preSessionRemovals);
 
   if (tab?.id !== undefined && pendingZoomTarget !== null) {
     const ok = await setTabZoomSafe(tab.id, pendingZoomTarget);
@@ -825,7 +664,7 @@ export async function applyResize(
 
   await Promise.all([
     notifyTooltip(tab?.id, updatedWin.width, updatedWin.height),
-    writeSessionUpdates(postSessionUpdates),
+    commitSessionChanges(postSessionUpdates),
   ]);
 
   const finalPageStatus = resolvePageStatus(tab?.url, latestMetrics !== null);
@@ -858,7 +697,7 @@ export async function rotateCurrentWindow(
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
-    readSessionState(),
+    readSessionState(win.id, tab?.id),
     loadSettings(),
   ]);
 
@@ -944,7 +783,7 @@ async function resetCurrentTabZoom(
   const { win, tab } = await getActiveWindowAndTab(windowId);
   if (tab?.id !== undefined) {
     await setTabZoomSafe(tab.id, 1);
-    await popAutoZoomOrigin(tab.id);
+    await clearTabAutoZoomOrigin(tab.id);
     await sleep(40);
   }
   return getCurrentDimensions(hintScreen, false, win.id);
@@ -1028,7 +867,7 @@ async function undoResize(windowId?: number): Promise<CurrentDimensions> {
 
   if (snapshot.tabId !== undefined && typeof snapshot.zoom === 'number') {
     await setTabZoomSafe(snapshot.tabId, snapshot.zoom);
-    await popAutoZoomOrigin(snapshot.tabId);
+    await clearAutoZoomOriginIfMatches(snapshot.tabId, snapshot.zoom);
   }
 
   if (snapshot.state === 'maximized' || snapshot.state === 'fullscreen') {
@@ -1141,22 +980,13 @@ ext.runtime.onInstalled.addListener(() => {
 
 if (ext.tabs?.onRemoved) {
   ext.tabs.onRemoved.addListener((tabId) => {
-    void popAutoZoomOrigin(tabId);
+    void clearTabAutoZoomOrigin(tabId);
   });
 }
 
 if (ext.windows?.onRemoved) {
-  ext.windows.onRemoved.addListener(async (windowId) => {
-    const map = await getUndoMap();
-    const key = String(windowId);
-    if (key in map) {
-      delete map[key];
-      try {
-        await getSessionStorage().set({ [SESSION_HISTORY_KEY]: map });
-      } catch {
-        // ignore
-      }
-    }
+  ext.windows.onRemoved.addListener((windowId) => {
+    void clearWindowUndoHistory(windowId);
   });
 }
 

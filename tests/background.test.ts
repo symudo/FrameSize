@@ -47,7 +47,11 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const sessionStore: Record<string, unknown> = {};
   if (opts.cachedScreen) sessionStore.framesize_screen_cache = opts.cachedScreen;
   if (opts.cachedOverhead) sessionStore.framesize_overhead_cache = opts.cachedOverhead;
-  if (opts.autoZoomMap) sessionStore.framesize_auto_zoom_tabs = { ...opts.autoZoomMap };
+  if (opts.autoZoomMap) {
+    for (const [tid, z] of Object.entries(opts.autoZoomMap)) {
+      sessionStore[`framesize_auto_zoom_tab_${tid}`] = z;
+    }
+  }
 
   const presets: Preset[] = opts.presets ?? [
     {
@@ -108,6 +112,14 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const sessionSet = vi.fn().mockImplementation(async (items: Record<string, unknown>) => {
     callOrder.push(`storage.session.set:${Object.keys(items).sort().join(',')}`);
     Object.assign(sessionStore, items);
+  });
+
+  const sessionRemove = vi.fn().mockImplementation(async (keys: string | string[]) => {
+    const list = Array.isArray(keys) ? keys : [keys];
+    callOrder.push(`storage.session.remove:${list.sort().join(',')}`);
+    for (const k of list) {
+      delete sessionStore[k];
+    }
   });
 
   const windowsGet = vi.fn().mockImplementation(async () => {
@@ -195,7 +207,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const chromeMock = {
     storage: {
       local: { get: localGet, set: localSet },
-      session: { get: sessionGet, set: sessionSet },
+      session: { get: sessionGet, set: sessionSet, remove: sessionRemove },
     },
     windows: {
       get: windowsGet,
@@ -397,12 +409,14 @@ describe('background IPC deduplication and parallelization', () => {
 
     expect(oversizedDims.autoZoomApplied).toBe(true);
     expect(oversizedDims.zoom).toBeLessThan(1);
-    const saveIdx = env.callOrder.findIndex((c) => c.startsWith('storage.session.set:') && c.includes('framesize_auto_zoom_tabs'));
+    const saveIdx = env.callOrder.findIndex(
+      (c) => c.startsWith('storage.session.set:') && c.includes('framesize_auto_zoom_tab_101')
+    );
     const setZoomIdx = env.callOrder.findIndex((c) => c.startsWith('tabs.setZoom:'));
     expect(saveIdx).toBeGreaterThan(-1);
     expect(setZoomIdx).toBeGreaterThan(saveIdx);
 
-    // Step 2: Normal viewport pops auto-zoom origin BEFORE restoring zoom
+    // Step 2: Normal viewport removes auto-zoom origin BEFORE restoring zoom
     env.callOrder.length = 0;
     const normalDims = await applyResize({
       width: 800,
@@ -414,7 +428,9 @@ describe('background IPC deduplication and parallelization', () => {
 
     expect(normalDims.autoZoomApplied).toBe(false);
     expect(normalDims.zoom).toBe(1);
-    const popIdx = env.callOrder.findIndex((c) => c.startsWith('storage.session.set:') && c.includes('framesize_auto_zoom_tabs'));
+    const popIdx = env.callOrder.findIndex(
+      (c) => c.startsWith('storage.session.remove:') && c.includes('framesize_auto_zoom_tab_101')
+    );
     const restoreZoomIdx = env.callOrder.findIndex((c) => c === 'tabs.setZoom:1');
     expect(popIdx).toBeGreaterThan(-1);
     expect(restoreZoomIdx).toBeGreaterThan(popIdx);

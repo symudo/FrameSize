@@ -17,6 +17,7 @@ import {
 } from '../shared/presets';
 import {
   buildExportBundle,
+  enableCloudSync,
   loadAppData,
   parseImportedConfig,
   savePresets,
@@ -779,15 +780,14 @@ function bindEvents(): void {
       return;
     }
 
-    const settingsRes = await persistSettings(false);
-    if (settingsRes.usedFallback) {
+    const res = await enableCloudSync(presets, settings);
+    if (res.usedFallback) {
+      settings.syncEnabled = false;
+      syncSettingsControls();
+      showToast(t('syncFallbackNotice'));
       return;
     }
-
-    const presetsRes = await persistPresets();
-    if (!presetsRes.usedFallback) {
-      showToast(t('settingsSaved'));
-    }
+    showToast(t('settingsSaved'));
   });
 
   $<HTMLInputElement>('opt-page-shortcuts').addEventListener('change', async (ev) => {

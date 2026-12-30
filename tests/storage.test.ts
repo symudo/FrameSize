@@ -361,6 +361,42 @@ describe('storage sync quota fallback', () => {
     expect(loaded.settings.syncEnabled).toBe(true);
     expect(loaded.presets).toHaveLength(10);
   });
+
+  it('enableCloudSync atomically avoids partial sync writes when presets exceed quota', async () => {
+    const largePresetList = makePresets(68);
+    const { storage, localStore, syncStore } = await loadStorageWithMock({
+      initialLocal: {
+        framesize_sync_enabled: false,
+        framesize_presets: largePresetList,
+        framesize_settings: { ...DEFAULT_SETTINGS, syncEnabled: false, tooltipPosition: 'top-left' },
+      },
+      initialSync: {
+        framesize_presets: makePresets(8),
+        framesize_settings: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'bottom-right' },
+      },
+    });
+
+    const failRes = await storage.enableCloudSync(largePresetList, {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      tooltipPosition: 'top-left',
+    });
+    expect(failRes.usedFallback).toBe(true);
+    expect(localStore[storage.STORAGE_KEYS.SYNC_PREF]).toBe(false);
+    // Existing cloud settings remain untouched (no half-write)
+    expect((syncStore[storage.STORAGE_KEYS.SETTINGS] as Settings).tooltipPosition).toBe('bottom-right');
+
+    const trimmed = makePresets(10);
+    const okRes = await storage.enableCloudSync(trimmed, {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      tooltipPosition: 'top-left',
+    });
+    expect(okRes.usedFallback).toBe(false);
+    expect(localStore[storage.STORAGE_KEYS.SYNC_PREF]).toBe(true);
+    expect((syncStore[storage.STORAGE_KEYS.SETTINGS] as Settings).tooltipPosition).toBe('top-left');
+    expect(syncStore[storage.STORAGE_KEYS.PRESETS]).toHaveLength(10);
+  });
 });
 
 describe('storage read optimization', () => {
