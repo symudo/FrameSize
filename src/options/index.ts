@@ -1,8 +1,13 @@
 import { DEFAULT_PRESETS } from '../shared/defaults';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { normalizeShortcutFromEvent } from '../shared/geometry';
-import { createTranslator, type I18nKey } from '../shared/i18n';
+import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
+import {
+  getFocusableElements,
+  getTabTrapTarget,
+  resolveRestoreFocusTarget,
+} from './modalFocus';
 import {
   buildExportBundle,
   loadAppData,
@@ -26,6 +31,8 @@ let presets: Preset[] = [];
 let settings!: Settings;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let editingPresetId: string | null = null;
+let lastModalTrigger: HTMLElement | null = null;
+let lastModalPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let toastTimer: number | null = null;
@@ -78,6 +85,7 @@ function populateSelect(
 }
 
 function renderI18n(): void {
+  applyDocumentLanguage(settings.language);
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
   const ver = ext.runtime?.getManifest?.()?.version;
   if (ver) {
@@ -96,12 +104,12 @@ function renderI18n(): void {
 
   // Tooltip section
   $<HTMLHeadingElement>('heading-tooltip').textContent = t('tooltipSectionTitle');
-  $<HTMLDivElement>('lbl-tooltip-enabled').textContent = t('tooltipEnabledLabel');
+  $<HTMLLabelElement>('lbl-tooltip-enabled').textContent = t('tooltipEnabledLabel');
   $<HTMLDivElement>('desc-tooltip-enabled').textContent = t('tooltipEnabledDesc');
-  $<HTMLDivElement>('lbl-tooltip-display').textContent = t('tooltipDisplayLabel');
-  $<HTMLDivElement>('lbl-breakpoint').textContent = t('breakpointLabel');
+  $<HTMLLabelElement>('lbl-tooltip-display').textContent = t('tooltipDisplayLabel');
+  $<HTMLLabelElement>('lbl-breakpoint').textContent = t('breakpointLabel');
   $<HTMLDivElement>('lbl-tooltip-position').textContent = t('tooltipPositionLabel');
-  $<HTMLDivElement>('lbl-tooltip-duration').textContent = t('tooltipDurationLabel');
+  $<HTMLLabelElement>('lbl-tooltip-duration').textContent = t('tooltipDurationLabel');
 
   populateSelect(
     $<HTMLSelectElement>('opt-tooltip-display'),
@@ -131,21 +139,23 @@ function renderI18n(): void {
   };
   for (const cell of document.querySelectorAll<HTMLButtonElement>('.pos-cell')) {
     const p = cell.dataset.pos as TooltipPosition;
+    const isSelected = settings.tooltipPosition === p;
     cell.textContent = posLabels[p];
-    cell.classList.toggle('active', settings.tooltipPosition === p);
+    cell.classList.toggle('active', isSelected);
+    cell.setAttribute('aria-pressed', String(isSelected));
   }
 
   // General section
   $<HTMLHeadingElement>('heading-general').textContent = t('generalSectionTitle');
-  $<HTMLDivElement>('lbl-close-popup').textContent = t('closePopupLabel');
+  $<HTMLLabelElement>('lbl-close-popup').textContent = t('closePopupLabel');
   $<HTMLDivElement>('desc-close-popup').textContent = t('closePopupDesc');
-  $<HTMLDivElement>('lbl-sync-enabled').textContent = t('syncEnabledLabel');
+  $<HTMLLabelElement>('lbl-sync-enabled').textContent = t('syncEnabledLabel');
   $<HTMLDivElement>('desc-sync-enabled').textContent = t('syncEnabledDesc');
-  $<HTMLDivElement>('lbl-page-shortcuts').textContent = t('pageShortcutsLabel');
+  $<HTMLLabelElement>('lbl-page-shortcuts').textContent = t('pageShortcutsLabel');
   $<HTMLDivElement>('desc-page-shortcuts').textContent = t('pageShortcutsDesc');
-  $<HTMLDivElement>('lbl-auto-zoom').textContent = t('autoZoomLabel');
+  $<HTMLLabelElement>('lbl-auto-zoom').textContent = t('autoZoomLabel');
   $<HTMLDivElement>('desc-auto-zoom').textContent = t('autoZoomDesc');
-  $<HTMLDivElement>('lbl-language').textContent = t('languageLabel');
+  $<HTMLLabelElement>('lbl-language').textContent = t('languageLabel');
   $<HTMLHeadingElement>('lbl-global-shortcuts').textContent = t('globalShortcutsTitle');
   $<HTMLParagraphElement>('desc-global-shortcuts').textContent = t('globalShortcutsDesc');
   $<HTMLElement>('shortcuts-url').textContent = getShortcutsPageUrl();
@@ -185,7 +195,7 @@ function renderI18n(): void {
   $<HTMLLabelElement>('lbl-f-alignment').textContent = t('presetAlignment');
   $<HTMLLabelElement>('lbl-f-left').textContent = t('posLeft');
   $<HTMLLabelElement>('lbl-f-top').textContent = t('posTop');
-  $<HTMLLabelElement>('lbl-f-icon').textContent = t('presetIcon');
+  $<HTMLElement>('lbl-f-icon').textContent = t('presetIcon');
   $<HTMLLabelElement>('lbl-f-shortcut').textContent = t('presetShortcut');
   $<HTMLInputElement>('f-shortcut').placeholder = t('shortcutPlaceholder');
   $<HTMLButtonElement>('btn-clear-shortcut').textContent = t('shortcutClear');
@@ -229,15 +239,19 @@ function renderIconPicker(): void {
   ];
 
   for (const item of items) {
+    const isSelected = selectedIcon === item.type;
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = `icon-opt${selectedIcon === item.type ? ' active' : ''}`;
+    btn.className = `icon-opt${isSelected ? ' active' : ''}`;
+    btn.setAttribute('aria-pressed', String(isSelected));
+    btn.dataset.icon = item.type;
     const span = document.createElement('span');
     span.textContent = item.label;
     btn.append(createDeviceIcon(item.type), span);
     btn.addEventListener('click', () => {
       selectedIcon = item.type;
       renderIconPicker();
+      picker.querySelector<HTMLButtonElement>(`.icon-opt[data-icon="${item.type}"]`)?.focus();
     });
     picker.appendChild(btn);
   }
@@ -258,7 +272,9 @@ function syncSettingsControls(): void {
   $<HTMLSelectElement>('opt-language').value = settings.language;
 
   for (const cell of document.querySelectorAll<HTMLButtonElement>('.pos-cell')) {
-    cell.classList.toggle('active', cell.dataset.pos === settings.tooltipPosition);
+    const isSelected = cell.dataset.pos === settings.tooltipPosition;
+    cell.classList.toggle('active', isSelected);
+    cell.setAttribute('aria-pressed', String(isSelected));
   }
 }
 
@@ -373,14 +389,18 @@ function renderPresetTable(): void {
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
     editBtn.className = 'icon-action';
+    editBtn.dataset.action = 'edit';
     editBtn.title = t('edit');
+    editBtn.setAttribute('aria-label', `${t('edit')} ${preset.title}`);
     setIconContent(editBtn, createUiIcon('edit'));
     editBtn.addEventListener('click', () => openPresetModal(preset));
 
     const delBtn = document.createElement('button');
     delBtn.type = 'button';
     delBtn.className = 'icon-action danger';
+    delBtn.dataset.action = 'delete';
     delBtn.title = t('delete');
+    delBtn.setAttribute('aria-label', `${t('delete')} ${preset.title}`);
     setIconContent(delBtn, createUiIcon('trash'));
     delBtn.addEventListener('click', async () => {
       presets = presets.filter((p) => p.id !== preset.id);
@@ -395,6 +415,8 @@ function renderPresetTable(): void {
 }
 
 function openPresetModal(preset?: Preset): void {
+  lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  lastModalPresetId = preset ? preset.id : null;
   editingPresetId = preset ? preset.id : null;
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
@@ -415,20 +437,45 @@ function openPresetModal(preset?: Preset): void {
   const isCustomPos = ($<HTMLSelectElement>('f-alignment').value as WindowAlignment) === 'custom';
   $<HTMLDivElement>('custom-pos-fields').classList.toggle('hidden', !isCustomPos);
 
+  const layout = document.querySelector<HTMLElement>('.layout');
+  if (layout) layout.inert = true;
+
   $<HTMLDivElement>('preset-modal').classList.remove('hidden');
   $<HTMLInputElement>('f-title').focus();
 }
 
 function closePresetModal(): void {
   $<HTMLDivElement>('preset-modal').classList.add('hidden');
+  const layout = document.querySelector<HTMLElement>('.layout');
+  if (layout) layout.inert = false;
+
+  const restoreTarget = resolveRestoreFocusTarget<HTMLElement>({
+    trigger: lastModalTrigger,
+    editedPresetId: lastModalPresetId,
+    findRowEditButton: (presetId) => {
+      for (const row of document.querySelectorAll<HTMLLIElement>('.preset-row')) {
+        if (row.dataset.id === presetId) {
+          return row.querySelector<HTMLButtonElement>('button[data-action="edit"]');
+        }
+      }
+      return null;
+    },
+    fallback: $<HTMLButtonElement>('btn-add-preset'),
+  });
+
   editingPresetId = null;
+  lastModalTrigger = null;
+  lastModalPresetId = null;
+  restoreTarget?.focus();
 }
 
 function activateTab(tabName: string): void {
   const validTab = document.querySelector<HTMLButtonElement>(`.nav-item[data-tab="${tabName}"]`);
   if (!validTab) return;
   for (const b of document.querySelectorAll<HTMLButtonElement>('.nav-item')) {
-    b.classList.toggle('active', b === validTab);
+    const isActive = b === validTab;
+    b.classList.toggle('active', isActive);
+    b.setAttribute('aria-selected', String(isActive));
   }
   for (const p of document.querySelectorAll<HTMLElement>('.panel')) {
     p.classList.toggle('active', p.id === `panel-${tabName}`);
@@ -462,9 +509,9 @@ function bindEvents(): void {
 
   const shortcutInput = $<HTMLInputElement>('f-shortcut');
   shortcutInput.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Tab') return;
+    if (ev.key === 'Tab' || ev.key === 'Escape') return;
     ev.preventDefault();
-    if (ev.key === 'Backspace' || ev.key === 'Delete' || ev.key === 'Escape') {
+    if (ev.key === 'Backspace' || ev.key === 'Delete') {
       shortcutInput.value = '';
       return;
     }
@@ -479,9 +526,35 @@ function bindEvents(): void {
   });
 
   $<HTMLButtonElement>('btn-cancel-modal').addEventListener('click', closePresetModal);
-  $<HTMLDivElement>('preset-modal').addEventListener('click', (ev) => {
-    if (ev.target === $<HTMLDivElement>('preset-modal')) {
+  const modalBackdrop = $<HTMLDivElement>('preset-modal');
+  modalBackdrop.addEventListener('click', (ev) => {
+    if (ev.target === modalBackdrop) {
       closePresetModal();
+    }
+  });
+
+  document.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (modalBackdrop.classList.contains('hidden')) return;
+
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      closePresetModal();
+      return;
+    }
+
+    if (ev.key === 'Tab') {
+      const dialog = modalBackdrop.querySelector<HTMLElement>('.modal');
+      if (!dialog) return;
+      const focusables = getFocusableElements<HTMLElement>(dialog);
+      if (focusables.length === 0) {
+        ev.preventDefault();
+        return;
+      }
+      const nextTarget = getTabTrapTarget(focusables, document.activeElement, ev.shiftKey);
+      if (nextTarget) {
+        ev.preventDefault();
+        nextTarget.focus();
+      }
     }
   });
 
@@ -690,10 +763,14 @@ async function init(): Promise<void> {
   syncSettingsControls();
   renderPresetTable();
   bindEvents();
-  const initialHash = window.location.hash.replace(/^#/, '');
-  if (initialHash) {
-    activateTab(initialHash);
-  }
+  const syncTabFromHash = (): void => {
+    const hashTab = window.location.hash.replace(/^#(?:tab=)?/, '');
+    if (hashTab) {
+      activateTab(hashTab);
+    }
+  };
+  syncTabFromHash();
+  window.addEventListener('hashchange', syncTabFromHash);
 }
 
 void init();
