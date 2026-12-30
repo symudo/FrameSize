@@ -2,6 +2,32 @@
 
 All notable changes to **FrameSize** are documented in this file.
 
+## [2.1.0] - 2026-12-30
+
+### Added
+- **全面 WCAG 2.2 AA 无障碍与键盘流体验升级**（PR #1, #4, #7）：
+  - Popup 预设行拆分为平级原生 `<button>` 控件并改用真实 DOM 焦点管理（`↑/↓` 移动真焦点、重绘后自动还原焦点、`Enter`/`Space` 原生触发），补齐全部图标按钮 `aria-label` 与地标语义。
+  - 设置页补齐表单 `<label for>`、`aria-describedby`、`html[lang]` 动态同步与预设弹窗焦点陷阱（`.layout.inert`、`Tab` 循环、`Escape` 关闭、关闭后精准恢复焦点）。
+  - 系统升级深浅色 WCAG 2.2 AA 对比度配色 Token（拆分为 `--accent-fill`/`--accent-on-fill`/`--accent-fg`，支持 `prefers-contrast: more` 与 `forced-colors: active`），新增设置页预设「上移 / 下移」按钮与 `Alt+↑/↓` 无拖拽排序及读屏播报。
+- **未注入普通网页识别与一键刷新恢复**（PR #11）：
+  - 区分「扩展安装/更新后尚未注入脚本的普通网页」与「浏览器内置/商店受限页」，消除误报；在原提示横幅内联提供一键刷新恢复按钮，并将超屏自动缩放扩展至未注入普通网页。
+
+### Performance
+- **大幅削减扩展 IPC 与存储往返瀑布（热缓存降幅 ~60%）**（PR #10）：
+  - Popup 启动并行加载配置与窗口尺寸；`storage.ts` 单轮次并发读取 `local`/`sync`；后台批量读写会话状态并引入脏检查跳过无变更写入，直接返回最终尺寸减少尾部冗余查询。
+
+### Fixed
+- **修复云同步超配额写失败后本地数据回滚与 `content.js` 失同步问题**（PR #12 + 原子重开优化）：
+  - `storage.sync` 写失败降级本地时同步关闭 `KEY_SETTINGS.syncEnabled` 以触发已打开页面 `storage.onChanged` 热刷新，并保留降级 Toast 提示不被覆盖；重新开启云同步采用单次原子 `sync.set` 避免超配额时云端半写。
+- **根治多窗口/多标签会话存储 RMW 竞态与连续超屏撤销缩放问题**（吸收自 PR #13）：
+  - 将撤销历史与超屏自动缩放原点拆分为 per-window / per-tab 独立 session key，配合轻量 `KeyedAsyncLock` 与 `clearAutoZoomOriginIfMatches` 保护中间步撤销不误删原始缩放值。
+- **合并审查顺手修复**：修复受限页误显示缩放胶囊、未注入页刷新未校验 `ready` 即报成功、`didRefine` 视口查询时机提前及 `generatePresetId` 长度边界。
+
+### Changed
+- **代码结构精简与 CI/Release 安全加固**（PR #2 + 吸收自 PR #3）：
+  - 抽取共享纯函数模块 `src/shared/presets.ts` 与 DOM 辅助 `src/shared/dom.ts`，清理冗余死代码。
+  - CI 与 Release 工作流采用最小权限、Action 40 位 SHA 固定、只读 `build` 与提权 `publish` 分离、严格版本一致性与 `--strict` 更新日志校验、`unzip -t` 压缩包校验、`SHA256SUMS.txt` 与 SLSA 构建溯源证明。
+
 ## [2.0.1] - 2026-12-11
 
 ### Fixed
