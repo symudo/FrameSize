@@ -18,6 +18,7 @@ let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let kbdFocusIndex = -1;
 let popupWindowId: number | undefined;
+let isReloadingTab = false;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let toastTimer: number | null = null;
 
@@ -98,12 +99,101 @@ function isPresetMatchingCurrent(p: Preset): boolean {
   return wMatch && hMatch;
 }
 
+function renderStatusBanner(
+  kind: 'hidden' | 'restricted' | 'needs-reload' | 'error',
+  message = '',
+  action?: { label: string; disabled?: boolean; onClick: () => void }
+): void {
+  const banner = $<HTMLDivElement>('restricted-banner');
+  banner.classList.remove('needs-reload', 'error');
+
+  if (kind === 'hidden') {
+    banner.replaceChildren();
+    banner.classList.add('hidden');
+    return;
+  }
+
+  if (kind === 'needs-reload') {
+    banner.classList.add('needs-reload');
+  } else if (kind === 'error') {
+    banner.classList.add('error');
+  }
+
+  const textEl = document.createElement('span');
+  textEl.className = 'banner-text';
+  textEl.textContent = message;
+
+  if (action) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'banner-action-btn';
+    btn.textContent = action.label;
+    btn.disabled = Boolean(action.disabled);
+    btn.addEventListener('click', action.onClick);
+    banner.replaceChildren(textEl, btn);
+  } else {
+    banner.replaceChildren(textEl);
+  }
+
+  banner.classList.remove('hidden');
+}
+
+async function reloadCurrentTab(): Promise<void> {
+  if (isReloadingTab) return;
+  isReloadingTab = true;
+  if (currentDims?.pageStatus === 'needs-reload') {
+    renderStatusBanner('needs-reload', t('needsReloadHint'), {
+      label: t('reloadingTab'),
+      disabled: true,
+      onClick: () => {},
+    });
+  }
+  try {
+    const windowId = await getPopupWindowId();
+    const dims = await sendBg<CurrentDimensions>({
+      type: 'RELOAD_ACTIVE_TAB',
+      screen: getPopupScreenWorkArea(),
+      windowId,
+    });
+    isReloadingTab = false;
+    updateMetricsUI(dims);
+    showToast(t('tabReloadedToast'));
+  } catch (err) {
+    isReloadingTab = false;
+    if (currentDims) {
+      updateMetricsUI(currentDims);
+    }
+    showErrorToast(err);
+  }
+}
+
+async function loadCurrentDimensions(): Promise<void> {
+  try {
+    const windowId = await getPopupWindowId();
+    const dims = await sendBg<CurrentDimensions>({
+      type: 'GET_CURRENT_DIMENSIONS',
+      screen: getPopupScreenWorkArea(),
+      windowId,
+    });
+    updateMetricsUI(dims);
+  } catch (err) {
+    console.error('[FrameSize]', err);
+    renderStatusBanner('error', t('loadDimensionsError'), {
+      label: t('retryLoad'),
+      onClick: () => {
+        void loadCurrentDimensions();
+      },
+    });
+  }
+}
+
 function updateMetricsUI(dims: CurrentDimensions): void {
   currentDims = dims;
   const vpEl = $<HTMLSpanElement>('val-viewport');
   const winEl = $<HTMLSpanElement>('val-window');
-  const banner = $<HTMLDivElement>('restricted-banner');
   const undoBtn = $<HTMLButtonElement>('btn-undo');
+  const pageStatus =
+    dims.pageStatus ?? (dims.isRestrictedPage ? 'restricted' : 'ready');
 
   vpEl.textContent =
     dims.viewportWidth && dims.viewportHeight
@@ -112,9 +202,10 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   winEl.textContent = `${dims.windowWidth} × ${dims.windowHeight}`;
 
   const bpPill = $<HTMLSpanElement>('bp-pill');
-  const bp = dims.isRestrictedPage
-    ? null
-    : getBreakpointBadge(dims.viewportWidth, settings.breakpointPreset);
+  const bp =
+    dims.viewportWidth !== null
+      ? getBreakpointBadge(dims.viewportWidth, settings.breakpointPreset)
+      : null;
   bpPill.textContent = bp ?? '';
   bpPill.classList.toggle('hidden', !bp);
 
@@ -122,7 +213,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const zoomPct = Math.round(dims.zoom * 100);
   zoomPill.textContent = `${zoomPct}%`;
   zoomPill.title = t('resetZoomTitle');
-  zoomPill.classList.toggle('hidden', zoomPct === 100 || dims.isRestrictedPage);
+  zoomPill.classList.toggle('hidden', zoomPct === 100);
 
   const screenMeta = $<HTMLDivElement>('screen-meta');
   const scr = dims.screen ?? getPopupScreenWorkArea();
@@ -138,8 +229,19 @@ function updateMetricsUI(dims: CurrentDimensions): void {
     screenMeta.classList.add('hidden');
   }
 
-  banner.textContent = t('restrictedHint');
-  banner.classList.toggle('hidden', !dims.isRestrictedPage);
+  if (pageStatus === 'needs-reload') {
+    renderStatusBanner('needs-reload', t('needsReloadHint'), {
+      label: isReloadingTab ? t('reloadingTab') : t('reloadTab'),
+      disabled: isReloadingTab,
+      onClick: () => {
+        void reloadCurrentTab();
+      },
+    });
+  } else if (pageStatus === 'restricted') {
+    renderStatusBanner('restricted', t('restrictedHint'));
+  } else {
+    renderStatusBanner('hidden');
+  }
   undoBtn.disabled = !dims.canUndo;
 
   const wInput = $<HTMLInputElement>('input-width');
@@ -401,7 +503,10 @@ function bindEvents(): void {
   });
 
   $<HTMLButtonElement>('btn-capture').addEventListener('click', async () => {
-    if (!currentDims) return;
+    if (!currentDims) {
+      showToast(t('dimensionsUnavailableToast'));
+      return;
+    }
     const useVp = currentDims.viewportWidth !== null && currentDims.viewportHeight !== null;
     const w = useVp ? currentDims.viewportWidth : currentDims.windowWidth;
     const h = useVp ? currentDims.viewportHeight : currentDims.windowHeight;
@@ -525,17 +630,7 @@ async function init(): Promise<void> {
   bindEvents();
   renderPresets();
 
-  try {
-    const windowId = await getPopupWindowId();
-    const dims = await sendBg<CurrentDimensions>({
-      type: 'GET_CURRENT_DIMENSIONS',
-      screen: getPopupScreenWorkArea(),
-      windowId,
-    });
-    updateMetricsUI(dims);
-  } catch {
-    // ignore
-  }
+  await loadCurrentDimensions();
 }
 
 void init();

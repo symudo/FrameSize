@@ -8,6 +8,7 @@ import {
   isValidWorkArea,
   resolveDisplayWorkAreaForWindow,
 } from '../shared/geometry';
+import { isInjectableWebUrl, resolvePageStatus } from '../shared/pageStatus';
 import { initializeStorageDefaults, loadAppData } from '../shared/storage';
 import type {
   CurrentDimensions,
@@ -428,6 +429,8 @@ async function getCurrentDimensions(
     await setCachedOverhead(overhead);
   }
 
+  const pageStatus = resolvePageStatus(tab?.url, metrics !== null);
+
   return {
     windowId: win.id ?? -1,
     windowWidth: win.width ?? 0,
@@ -441,7 +444,8 @@ async function getCurrentDimensions(
     autoZoomApplied,
     screen: resolvedScreen,
     canUndo,
-    isRestrictedPage: metrics === null,
+    pageStatus,
+    isRestrictedPage: pageStatus === 'restricted',
   };
 }
 
@@ -546,11 +550,14 @@ async function applyResize(payload: ResizePayload): Promise<CurrentDimensions> {
   }
 
   // 超屏自动缩放模拟大屏 Viewport（例如 150% 缩放屏幕下测试 1920×1080）
+  const pageStatus = resolvePageStatus(tab?.url, metrics !== null);
   let effectiveZoom = zoom;
   let autoZoomApplied = false;
   if (tab?.id !== undefined) {
     const fitZoom =
-      payload.target === 'viewport' && metrics && settings.autoZoomOversized
+      payload.target === 'viewport' &&
+      pageStatus !== 'restricted' &&
+      settings.autoZoomOversized
         ? computeAutoZoomForViewport(payload.width, payload.height, workArea, overhead)
         : null;
 
@@ -733,6 +740,70 @@ async function resetCurrentTabZoom(
   return getCurrentDimensions(hintScreen, false, win.id);
 }
 
+function createTabReloadWaiter(
+  tabId: number,
+  timeoutMs = 6000
+): { promise: Promise<void>; cancel: () => void } {
+  if (!ext.tabs?.onUpdated) {
+    return { promise: sleep(400), cancel: () => {} };
+  }
+
+  let settled = false;
+  let cleanup = () => {};
+
+  const promise = new Promise<void>((resolve) => {
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ext.tabs.onUpdated.removeListener(onUpdated);
+      ext.tabs.onRemoved?.removeListener(onRemoved);
+      resolve();
+    };
+    const onUpdated = (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+      if (updatedTabId === tabId && changeInfo.status === 'complete') {
+        done();
+      }
+    };
+    const onRemoved = (removedTabId: number) => {
+      if (removedTabId === tabId) {
+        done();
+      }
+    };
+    const timer = setTimeout(done, timeoutMs);
+    cleanup = done;
+    ext.tabs.onUpdated.addListener(onUpdated);
+    ext.tabs.onRemoved?.addListener(onRemoved);
+  });
+
+  return { promise, cancel: cleanup };
+}
+
+async function reloadActiveTab(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
+  if (tab?.id !== undefined && isInjectableWebUrl(tab.url)) {
+    const waiter = createTabReloadWaiter(tab.id);
+    try {
+      await ext.tabs.reload(tab.id);
+    } catch (err) {
+      waiter.cancel();
+      throw err;
+    }
+    await waiter.promise;
+
+    // content_scripts 使用 document_idle，页面 complete 后短暂轮询等待内容脚本就绪
+    for (let i = 0; i < 6; i++) {
+      const metrics = await queryTabMetrics(tab.id);
+      if (metrics) break;
+      await sleep(150);
+    }
+  }
+  return getCurrentDimensions(hintScreen, false, win.id);
+}
+
 async function undoResize(windowId?: number): Promise<CurrentDimensions> {
   const { win, tab } = await getActiveWindowAndTab(windowId);
   if (win.id === undefined) {
@@ -826,6 +897,8 @@ async function handleMessage(
       return centerCurrentWindow(message.screen, message.windowId ?? senderWindowId);
     case 'RESET_ZOOM':
       return resetCurrentTabZoom(message.screen, message.windowId ?? senderWindowId);
+    case 'RELOAD_ACTIVE_TAB':
+      return reloadActiveTab(message.screen, message.windowId ?? senderWindowId);
     case 'UNDO_RESIZE':
       return undoResize(message.windowId ?? senderWindowId);
     case 'MAXIMIZE_WINDOW':
