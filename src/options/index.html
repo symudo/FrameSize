@@ -31,7 +31,7 @@
         <header class="panel-header">
           <div>
             <h1 id="heading-presets">Presets</h1>
-            <p class="subtitle" id="subtitle-drag">Drag to reorder</p>
+            <p class="subtitle" id="subtitle-drag">Drag the handle, use Move Up/Down buttons, or press Alt+↑ / Alt+↓ on a focused row to reorder presets</p>
           </div>
           <div class="header-btns">
             <button type="button" class="btn-secondary" id="btn-reset-defaults">Reset Defaults</button>
@@ -40,6 +40,7 @@
         </header>
 
         <ul class="preset-table" id="preset-table"></ul>
+        <div class="sr-only" id="reorder-status" role="status" aria-live="polite" aria-atomic="true"></div>
       </section>
 
       <!-- Tab 2: Tooltip -->

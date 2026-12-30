@@ -1,0 +1,210 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();
+
+function parseColor(raw) {
+  const value = raw.trim();
+  if (value.startsWith('#')) {
+    const hex = value.slice(1);
+    if (hex.length === 3) {
+      return {
+        r: parseInt(hex[0] + hex[0], 16),
+        g: parseInt(hex[1] + hex[1], 16),
+        b: parseInt(hex[2] + hex[2], 16),
+        a: 1,
+      };
+    }
+    if (hex.length === 6) {
+      return {
+        r: parseInt(hex.slice(0, 2), 16),
+        g: parseInt(hex.slice(2, 4), 16),
+        b: parseInt(hex.slice(4, 6), 16),
+        a: 1,
+      };
+    }
+  }
+  const rgbaMatch = value.match(
+    /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i
+  );
+  if (rgbaMatch) {
+    return {
+      r: Number(rgbaMatch[1]),
+      g: Number(rgbaMatch[2]),
+      b: Number(rgbaMatch[3]),
+      a: rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1,
+    };
+  }
+  throw new Error(`Unsupported color format: "${raw}"`);
+}
+
+function compositeOver(fg, bg) {
+  const a = fg.a ?? 1;
+  if (a >= 1) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+  return {
+    r: fg.r * a + bg.r * (1 - a),
+    g: fg.g * a + bg.g * (1 - a),
+    b: fg.b * a + bg.b * (1 - a),
+    a: 1,
+  };
+}
+
+function relativeLuminance({ r, g, b }) {
+  const toLinear = (channel) => {
+    const s = channel / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+}
+
+function contrastRatio(c1, c2) {
+  const l1 = relativeLuminance(c1);
+  const l2 = relativeLuminance(c2);
+  const lighter = Math.max(l1, l2);
+  const darker = Math.min(l1, l2);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function extractTokensFromBlock(block) {
+  const tokens = {};
+  const re = /(--[a-z0-9-]+)\s*:\s*([^;]+);/gi;
+  let m;
+  while ((m = re.exec(block)) !== null) {
+    tokens[m[1]] = m[2].trim();
+  }
+  return tokens;
+}
+
+function parseStylesheetThemes(cssText) {
+  const lightMatch = cssText.match(/^:root\s*\{([\s\S]*?)\n\}/m);
+  if (!lightMatch) {
+    throw new Error('Could not find light :root token block');
+  }
+  const darkMatch = cssText.match(
+    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}\s*\}/m
+  );
+  if (!darkMatch) {
+    throw new Error('Could not find dark @media (prefers-color-scheme: dark) :root token block');
+  }
+
+  const light = extractTokensFromBlock(lightMatch[1]);
+  const dark = { ...light, ...extractTokensFromBlock(darkMatch[1]) };
+  return { light, dark };
+}
+
+function resolveColor(tokens, spec) {
+  if (typeof spec === 'string') {
+    const raw = spec.startsWith('--') ? tokens[spec] : spec;
+    if (!raw) throw new Error(`Missing token ${spec}`);
+    return parseColor(raw);
+  }
+  if (spec && typeof spec === 'object' && 'over' in spec) {
+    const fg = resolveColor(tokens, spec.color);
+    const bg = resolveColor(tokens, spec.over);
+    return compositeOver(fg, bg);
+  }
+  throw new Error(`Invalid color spec: ${JSON.stringify(spec)}`);
+}
+
+function checkUndefinedCustomProperties(fileLabel, cssText, definedTokens) {
+  const failures = [];
+  const varRe = /var\(\s*(--[a-z0-9-]+)\s*\)/gi;
+  let m;
+  while ((m = varRe.exec(cssText)) !== null) {
+    const token = m[1];
+    if (!(token in definedTokens)) {
+      failures.push(`${fileLabel}: undefined CSS custom property var(${token})`);
+    }
+  }
+  return failures;
+}
+
+const CHECK_SPECS = [
+  {
+    file: 'src/popup/style.css',
+    pairs: [
+      { label: 'text on bg', fg: '--text', bg: '--bg', min: 4.5 },
+      { label: 'text on surface', fg: '--text', bg: '--surface', min: 4.5 },
+      { label: 'text-secondary on bg', fg: '--text-secondary', bg: '--bg', min: 4.5 },
+      { label: 'text-secondary on surface', fg: '--text-secondary', bg: '--surface', min: 4.5 },
+      { label: 'text-secondary on surface-subtle', fg: '--text-secondary', bg: '--surface-subtle', min: 4.5 },
+      { label: 'text-muted on bg', fg: '--text-muted', bg: '--bg', min: 4.5 },
+      { label: 'text-muted on surface', fg: '--text-muted', bg: '--surface', min: 4.5 },
+      { label: 'text-muted on surface-subtle', fg: '--text-muted', bg: '--surface-subtle', min: 4.5 },
+      { label: 'accent-on-fill on accent-fill', fg: '--accent-on-fill', bg: '--accent-fill', min: 4.5 },
+      { label: 'accent-on-fill on accent-hover', fg: '--accent-on-fill', bg: '--accent-hover', min: 4.5 },
+      { label: 'accent-fg on surface', fg: '--accent-fg', bg: '--surface', min: 4.5 },
+      { label: 'accent-fg on accent-soft over surface', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--surface' }, min: 4.5 },
+      { label: 'badge-vp-fg on badge-vp-bg over surface', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: '--surface' }, min: 4.5 },
+      { label: 'badge-win-fg on badge-win-bg over surface', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: '--surface' }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--bg' }, min: 4.5 },
+      { label: 'toast-fg on toast-bg over bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--bg' }, min: 4.5 },
+      { label: 'border-strong on surface (UI boundary)', fg: '--border-strong', bg: '--surface', min: 3.0 },
+      { label: 'border-strong on surface-subtle (UI boundary)', fg: '--border-strong', bg: '--surface-subtle', min: 3.0 },
+      { label: 'accent-fg focus ring on surface', fg: '--accent-fg', bg: '--surface', min: 3.0 },
+      { label: 'accent-fg focus ring on bg', fg: '--accent-fg', bg: '--bg', min: 3.0 },
+    ],
+  },
+  {
+    file: 'src/options/style.css',
+    pairs: [
+      { label: 'text on bg', fg: '--text', bg: '--bg', min: 4.5 },
+      { label: 'text on surface', fg: '--text', bg: '--surface', min: 4.5 },
+      { label: 'text-secondary on bg', fg: '--text-secondary', bg: '--bg', min: 4.5 },
+      { label: 'text-secondary on surface', fg: '--text-secondary', bg: '--surface', min: 4.5 },
+      { label: 'text-secondary on surface-subtle', fg: '--text-secondary', bg: '--surface-subtle', min: 4.5 },
+      { label: 'text-muted on bg', fg: '--text-muted', bg: '--bg', min: 4.5 },
+      { label: 'text-muted on surface', fg: '--text-muted', bg: '--surface', min: 4.5 },
+      { label: 'text-muted on surface-subtle', fg: '--text-muted', bg: '--surface-subtle', min: 4.5 },
+      { label: 'accent-on-fill on accent-fill', fg: '--accent-on-fill', bg: '--accent-fill', min: 4.5 },
+      { label: 'accent-on-fill on accent-hover', fg: '--accent-on-fill', bg: '--accent-hover', min: 4.5 },
+      { label: 'accent-fg on surface', fg: '--accent-fg', bg: '--surface', min: 4.5 },
+      { label: 'accent-fg on surface-subtle', fg: '--accent-fg', bg: '--surface-subtle', min: 4.5 },
+      { label: 'accent-fg on accent-soft over bg', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--bg' }, min: 4.5 },
+      { label: 'accent-fg on accent-soft over surface', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--surface' }, min: 4.5 },
+      { label: 'badge-vp-fg on badge-vp-bg over surface', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: '--surface' }, min: 4.5 },
+      { label: 'badge-win-fg on badge-win-bg over surface', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: '--surface' }, min: 4.5 },
+      { label: 'danger on danger-soft over surface', fg: '--danger', bg: { color: '--danger-soft', over: '--surface' }, min: 4.5 },
+      { label: 'toast-fg on toast-bg over bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--bg' }, min: 4.5 },
+      { label: 'border-strong on surface (UI boundary & toggle track)', fg: '--border-strong', bg: '--surface', min: 3.0 },
+      { label: 'border-strong on surface-subtle (UI boundary)', fg: '--border-strong', bg: '--surface-subtle', min: 3.0 },
+      { label: 'accent-fg focus ring on surface', fg: '--accent-fg', bg: '--surface', min: 3.0 },
+      { label: 'accent-fg focus ring on bg', fg: '--accent-fg', bg: '--bg', min: 3.0 },
+    ],
+  },
+];
+
+let totalChecks = 0;
+const failures = [];
+
+for (const spec of CHECK_SPECS) {
+  const fullPath = path.join(ROOT, spec.file);
+  const cssText = fs.readFileSync(fullPath, 'utf8');
+  const themes = parseStylesheetThemes(cssText);
+
+  failures.push(...checkUndefinedCustomProperties(spec.file, cssText, themes.light));
+
+  for (const [themeName, tokens] of Object.entries(themes)) {
+    for (const pair of spec.pairs) {
+      totalChecks += 1;
+      const fg = resolveColor(tokens, pair.fg);
+      const bg = resolveColor(tokens, pair.bg);
+      const ratio = contrastRatio(fg, bg);
+      if (ratio < pair.min) {
+        failures.push(
+          `${spec.file} [${themeName}] ${pair.label}: ${ratio.toFixed(2)}:1 < ${pair.min.toFixed(1)}:1`
+        );
+      }
+    }
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`Contrast check failed (${failures.length} issue(s) across ${totalChecks} checks):`);
+  for (const f of failures) {
+    console.error(`  - ${f}`);
+  }
+  process.exit(1);
+}
+
+console.log(`Contrast check passed: ${totalChecks} WCAG 2.2 AA token pair checks succeeded.`);

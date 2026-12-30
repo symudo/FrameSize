@@ -52,6 +52,8 @@ export type UiIconName =
   | 'settings'
   | 'popOut'
   | 'grip'
+  | 'arrowUp'
+  | 'arrowDown'
   | 'edit'
   | 'trash';
 
@@ -135,6 +137,18 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       { tag: 'circle', attrs: { cx: '15', cy: '12', r: '1.5' } },
       { tag: 'circle', attrs: { cx: '9', cy: '18', r: '1.5' } },
       { tag: 'circle', attrs: { cx: '15', cy: '18', r: '1.5' } },
+    ],
+  },
+  arrowUp: {
+    shapes: [
+      { tag: 'line', attrs: { x1: '12', y1: '19', x2: '12', y2: '5' } },
+      { tag: 'polyline', attrs: { points: '5 12 12 5 19 12' } },
+    ],
+  },
+  arrowDown: {
+    shapes: [
+      { tag: 'line', attrs: { x1: '12', y1: '5', x2: '12', y2: '19' } },
+      { tag: 'polyline', attrs: { points: '19 12 12 19 5 12' } },
     ],
   },
   edit: {
