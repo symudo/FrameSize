@@ -16,7 +16,6 @@ let presets: Preset[] = [];
 let settings!: Settings;
 let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
-let kbdFocusIndex = -1;
 let popupWindowId: number | undefined;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let toastTimer: number | null = null;
@@ -154,8 +153,27 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   renderPresets();
 }
 
+function setAccessibleButtonLabel(button: HTMLButtonElement, label: string): void {
+  button.setAttribute('aria-label', label);
+  button.title = label;
+}
+
+function syncSegmentedTargetState(): void {
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
+    const isActive = (btn.dataset.target as ResizeTarget) === customTarget;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  }
+}
+
 function renderPresets(): void {
   const list = $<HTMLUListElement>('preset-list');
+  const activeEl = document.activeElement;
+  const focusedBtn =
+    activeEl instanceof HTMLButtonElement && list.contains(activeEl) ? activeEl : null;
+  const focusedPresetId = focusedBtn?.dataset.presetId ?? null;
+  const focusedAction = focusedBtn?.dataset.action ?? null;
+
   list.textContent = '';
 
   if (presets.length === 0) {
@@ -166,15 +184,20 @@ function renderPresets(): void {
     return;
   }
 
-  presets.forEach((preset, idx) => {
+  let buttonToRestore: HTMLButtonElement | null = null;
+
+  for (const preset of presets) {
     const li = document.createElement('li');
     li.className = 'preset-item';
     if (isPresetMatchingCurrent(preset)) {
       li.classList.add('active');
     }
-    if (idx === kbdFocusIndex) {
-      li.classList.add('kbd-focus');
-    }
+
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'preset-apply-btn';
+    applyBtn.dataset.presetId = preset.id;
+    applyBtn.dataset.action = 'apply';
 
     const iconWrap = document.createElement('span');
     iconWrap.className = 'preset-icon';
@@ -185,7 +208,7 @@ function renderPresets(): void {
     title.textContent = preset.title;
     title.title = preset.title;
 
-    const right = document.createElement('div');
+    const right = document.createElement('span');
     right.className = 'preset-right';
 
     const dimsEl = document.createElement('span');
@@ -205,25 +228,33 @@ function renderPresets(): void {
     badge.textContent = preset.target === 'viewport' ? 'VP' : 'WIN';
     right.appendChild(badge);
 
-    const popBtn = document.createElement('button');
-    popBtn.type = 'button';
-    popBtn.className = 'popout-btn';
-    popBtn.title = t('popOutTitle');
-    setIconContent(popBtn, createUiIcon('popOut'));
-    popBtn.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      void applyPreset(preset.id, true);
-    });
-    right.appendChild(popBtn);
-
-    li.append(iconWrap, title, right);
-    li.addEventListener('click', () => {
-      kbdFocusIndex = idx;
+    applyBtn.append(iconWrap, title, right);
+    applyBtn.addEventListener('click', () => {
       void applyPreset(preset.id, false);
     });
 
+    const popBtn = document.createElement('button');
+    popBtn.type = 'button';
+    popBtn.className = 'popout-btn';
+    popBtn.dataset.presetId = preset.id;
+    popBtn.dataset.action = 'popout';
+    setAccessibleButtonLabel(popBtn, `${t('popOutTitle')}: ${preset.title}`);
+    setIconContent(popBtn, createUiIcon('popOut'));
+    popBtn.addEventListener('click', () => {
+      void applyPreset(preset.id, true);
+    });
+
+    li.append(applyBtn, popBtn);
     list.appendChild(li);
-  });
+
+    if (focusedPresetId === preset.id) {
+      buttonToRestore = focusedAction === 'popout' ? popBtn : applyBtn;
+    }
+  }
+
+  if (buttonToRestore) {
+    buttonToRestore.focus({ preventScroll: true });
+  }
 }
 
 function showAppliedFeedback(dims: CurrentDimensions): void {
@@ -288,35 +319,38 @@ function applyStaticLabels(): void {
 
   const btnCenter = $<HTMLButtonElement>('btn-center');
   setIconContent(btnCenter, createUiIcon('center'));
-  btnCenter.title = t('centerTitle');
+  setAccessibleButtonLabel(btnCenter, t('centerTitle'));
 
   const btnRotate = $<HTMLButtonElement>('btn-rotate');
   setIconContent(btnRotate, createUiIcon('rotate'));
-  btnRotate.title = t('rotateTitle');
+  setAccessibleButtonLabel(btnRotate, t('rotateTitle'));
 
   const btnUndo = $<HTMLButtonElement>('btn-undo');
   setIconContent(btnUndo, createUiIcon('undo'));
-  btnUndo.title = t('undoTitle');
+  setAccessibleButtonLabel(btnUndo, t('undoTitle'));
 
   const btnMax = $<HTMLButtonElement>('btn-maximize');
   setIconContent(btnMax, createUiIcon('maximize'));
-  btnMax.title = t('maximize');
+  setAccessibleButtonLabel(btnMax, t('maximize'));
 
   const btnCapture = $<HTMLButtonElement>('btn-capture');
   setIconContent(btnCapture, createUiIcon('bookmark'));
-  btnCapture.title = t('captureTitle');
+  setAccessibleButtonLabel(btnCapture, t('captureTitle'));
 
   const btnSettings = $<HTMLButtonElement>('btn-settings');
   setIconContent(btnSettings, createUiIcon('settings'));
-  btnSettings.title = t('settings');
+  setAccessibleButtonLabel(btnSettings, t('settings'));
 
   const btnSaveCustom = $<HTMLButtonElement>('btn-save-custom');
   setIconContent(btnSaveCustom, createUiIcon('plus'));
-  btnSaveCustom.title = t('savePreset');
+  setAccessibleButtonLabel(btnSaveCustom, t('savePreset'));
+
+  $<HTMLDivElement>('seg-target-group').setAttribute('aria-label', t('presetTarget'));
+  syncSegmentedTargetState();
 
   $<HTMLSpanElement>('lbl-viewport').textContent = t('currentViewport');
   $<HTMLSpanElement>('lbl-window').textContent = t('currentWindow');
-  $<HTMLSpanElement>('lbl-presets').textContent = t('presetsHeading');
+  $<HTMLHeadingElement>('lbl-presets').textContent = t('presetsHeading');
   $<HTMLSpanElement>('lbl-w').textContent = t('width');
   $<HTMLSpanElement>('lbl-h').textContent = t('height');
   $<HTMLButtonElement>('btn-apply').textContent = t('apply');
@@ -415,9 +449,7 @@ function bindEvents(): void {
   for (const segBtn of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
     segBtn.addEventListener('click', () => {
       customTarget = (segBtn.dataset.target as ResizeTarget) || 'viewport';
-      for (const b of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
-        b.classList.toggle('active', b === segBtn);
-      }
+      syncSegmentedTargetState();
       if (currentDims) updateMetricsUI(currentDims);
     });
   }
@@ -427,36 +459,36 @@ function bindEvents(): void {
   bindStepKeys(wInput);
   bindStepKeys(hInput);
 
-  // 键盘流：未聚焦输入框时可用 ↑ / ↓ 选择预设，Enter 应用
+  // 键盘流：未聚焦输入框时可用 ↑ / ↓ 在预设按钮间移动真实 DOM 焦点，Enter / Space 由原生 button 触发
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
-    if (presets.length === 0) return;
+    if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
     const activeEl = document.activeElement as HTMLElement | null;
     const activeTag = activeEl?.tagName;
     if (activeTag === 'INPUT' || activeTag === 'TEXTAREA' || activeTag === 'SELECT') return;
 
-    if (ev.key === 'ArrowDown') {
-      ev.preventDefault();
-      if (activeTag === 'BUTTON') activeEl?.blur();
-      kbdFocusIndex = (kbdFocusIndex + 1) % presets.length;
-      renderPresets();
-      const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
-      item?.scrollIntoView({ block: 'nearest' });
-    } else if (ev.key === 'ArrowUp') {
-      ev.preventDefault();
-      if (activeTag === 'BUTTON') activeEl?.blur();
-      kbdFocusIndex = kbdFocusIndex <= 0 ? presets.length - 1 : kbdFocusIndex - 1;
-      renderPresets();
-      const item = document.querySelectorAll<HTMLLIElement>('.preset-item')[kbdFocusIndex];
-      item?.scrollIntoView({ block: 'nearest' });
-    } else if (
-      ev.key === 'Enter' &&
-      activeTag !== 'BUTTON' &&
-      kbdFocusIndex >= 0 &&
-      kbdFocusIndex < presets.length
-    ) {
-      ev.preventDefault();
-      void applyPreset(presets[kbdFocusIndex].id, false);
-    }
+    const applyButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('#preset-list .preset-apply-btn')
+    );
+    if (applyButtons.length === 0) return;
+
+    const currentItem = activeEl?.closest<HTMLLIElement>('#preset-list .preset-item') ?? null;
+    const currentIndex = currentItem
+      ? applyButtons.findIndex((btn) => btn.closest('.preset-item') === currentItem)
+      : -1;
+
+    ev.preventDefault();
+    const nextIndex =
+      ev.key === 'ArrowDown'
+        ? currentIndex < 0
+          ? 0
+          : (currentIndex + 1) % applyButtons.length
+        : currentIndex <= 0
+          ? applyButtons.length - 1
+          : currentIndex - 1;
+
+    const targetBtn = applyButtons[nextIndex];
+    targetBtn.focus();
+    targetBtn.closest('.preset-item')?.scrollIntoView({ block: 'nearest' });
   });
 
   const parseCustomInputs = (): { w: number | null; h: number | null } | null => {
