@@ -1,6 +1,6 @@
 import { ext } from '../shared/ext';
 import { getBreakpointBadge } from '../shared/geometry';
-import { createTranslator, type I18nKey } from '../shared/i18n';
+import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
 import { loadAppData, savePresets } from '../shared/storage';
 import type {
@@ -552,6 +552,7 @@ async function init(): Promise<void> {
   presets = data.presets;
   settings = data.settings;
   t = createTranslator(settings.language);
+  applyDocumentLanguage(settings.language);
 
   applyStaticLabels();
   bindEvents();

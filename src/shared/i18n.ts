@@ -271,6 +271,23 @@ export function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {
   return /^zh\b/i.test(lang) ? 'zh' : 'en';
 }
 
+export function resolveDocumentLang(setting: LanguageSetting): 'zh-CN' | 'en' {
+  return resolveLocale(setting) === 'zh' ? 'zh-CN' : 'en';
+}
+
+export function applyDocumentLanguage(
+  setting: LanguageSetting,
+  doc: Pick<Document, 'documentElement'> | undefined = typeof document !== 'undefined'
+    ? document
+    : undefined
+): 'zh-CN' | 'en' {
+  const lang = resolveDocumentLang(setting);
+  if (doc?.documentElement) {
+    doc.documentElement.lang = lang;
+  }
+  return lang;
+}
+
 export function createTranslator(setting: LanguageSetting): (key: I18nKey) => string {
   const locale = resolveLocale(setting);
   const dict = locale === 'zh' ? ZH_MESSAGES : EN_MESSAGES;

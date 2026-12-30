@@ -17,17 +17,17 @@
         </div>
       </div>
 
-      <nav class="nav" id="nav">
-        <button type="button" class="nav-item active" data-tab="presets" id="nav-presets">Presets</button>
-        <button type="button" class="nav-item" data-tab="tooltip" id="nav-tooltip">Tooltip</button>
-        <button type="button" class="nav-item" data-tab="general" id="nav-general">General</button>
-        <button type="button" class="nav-item" data-tab="backup" id="nav-backup">Backup</button>
+      <nav class="nav" id="nav" role="tablist">
+        <button type="button" class="nav-item active" data-tab="presets" id="nav-presets" role="tab" aria-selected="true" aria-controls="panel-presets">Presets</button>
+        <button type="button" class="nav-item" data-tab="tooltip" id="nav-tooltip" role="tab" aria-selected="false" aria-controls="panel-tooltip">Tooltip</button>
+        <button type="button" class="nav-item" data-tab="general" id="nav-general" role="tab" aria-selected="false" aria-controls="panel-general">General</button>
+        <button type="button" class="nav-item" data-tab="backup" id="nav-backup" role="tab" aria-selected="false" aria-controls="panel-backup">Backup</button>
       </nav>
     </aside>
 
     <main class="main">
       <!-- Tab 1: Presets -->
-      <section class="panel active" id="panel-presets">
+      <section class="panel active" id="panel-presets" role="tabpanel" aria-labelledby="nav-presets">
         <header class="panel-header">
           <div>
             <h1 id="heading-presets">Presets</h1>
@@ -43,7 +43,7 @@
       </section>
 
       <!-- Tab 2: Tooltip -->
-      <section class="panel" id="panel-tooltip">
+      <section class="panel" id="panel-tooltip" role="tabpanel" aria-labelledby="nav-tooltip">
         <header class="panel-header">
           <div>
             <h1 id="heading-tooltip">Resize Tooltip</h1>
@@ -53,25 +53,25 @@
         <div class="card settings-list">
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-tooltip-enabled">Enable tooltip</div>
+              <label class="setting-title" id="lbl-tooltip-enabled" for="opt-tooltip-enabled">Enable tooltip</label>
               <div class="setting-desc" id="desc-tooltip-enabled"></div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="opt-tooltip-enabled" />
+            <span class="switch">
+              <input type="checkbox" id="opt-tooltip-enabled" aria-describedby="desc-tooltip-enabled" />
               <span class="slider"></span>
-            </label>
+            </span>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-tooltip-display">Dimensions Shown</div>
+              <label class="setting-title" id="lbl-tooltip-display" for="opt-tooltip-display">Dimensions Shown</label>
             </div>
             <select class="select" id="opt-tooltip-display"></select>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-breakpoint">CSS Breakpoint Indicator</div>
+              <label class="setting-title" id="lbl-breakpoint" for="opt-breakpoint">CSS Breakpoint Indicator</label>
             </div>
             <select class="select" id="opt-breakpoint"></select>
           </div>
@@ -80,17 +80,17 @@
             <div class="setting-info">
               <div class="setting-title" id="lbl-tooltip-position">Overlay Position</div>
             </div>
-            <div class="pos-grid" id="opt-tooltip-position">
-              <button type="button" class="pos-cell" data-pos="top-left"></button>
-              <button type="button" class="pos-cell" data-pos="top-right"></button>
-              <button type="button" class="pos-cell" data-pos="bottom-left"></button>
-              <button type="button" class="pos-cell" data-pos="bottom-right"></button>
+            <div class="pos-grid" id="opt-tooltip-position" role="group" aria-labelledby="lbl-tooltip-position">
+              <button type="button" class="pos-cell" data-pos="top-left" aria-pressed="false"></button>
+              <button type="button" class="pos-cell" data-pos="top-right" aria-pressed="false"></button>
+              <button type="button" class="pos-cell" data-pos="bottom-left" aria-pressed="false"></button>
+              <button type="button" class="pos-cell" data-pos="bottom-right" aria-pressed="false"></button>
             </div>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-tooltip-duration">Auto-hide Delay</div>
+              <label class="setting-title" id="lbl-tooltip-duration" for="opt-tooltip-duration">Auto-hide Delay</label>
             </div>
             <div class="range-wrap">
               <input type="range" id="opt-tooltip-duration" min="500" max="6000" step="250" />
@@ -101,7 +101,7 @@
       </section>
 
       <!-- Tab 3: General & Shortcuts -->
-      <section class="panel" id="panel-general">
+      <section class="panel" id="panel-general" role="tabpanel" aria-labelledby="nav-general">
         <header class="panel-header">
           <div>
             <h1 id="heading-general">General & Shortcuts</h1>
@@ -111,51 +111,51 @@
         <div class="card settings-list">
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-close-popup">Auto-close popup</div>
+              <label class="setting-title" id="lbl-close-popup" for="opt-close-popup">Auto-close popup</label>
               <div class="setting-desc" id="desc-close-popup"></div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="opt-close-popup" />
+            <span class="switch">
+              <input type="checkbox" id="opt-close-popup" aria-describedby="desc-close-popup" />
               <span class="slider"></span>
-            </label>
+            </span>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-sync-enabled">Sync across devices</div>
+              <label class="setting-title" id="lbl-sync-enabled" for="opt-sync-enabled">Sync across devices</label>
               <div class="setting-desc" id="desc-sync-enabled"></div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="opt-sync-enabled" />
+            <span class="switch">
+              <input type="checkbox" id="opt-sync-enabled" aria-describedby="desc-sync-enabled" />
               <span class="slider"></span>
-            </label>
+            </span>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-page-shortcuts">In-page shortcuts</div>
+              <label class="setting-title" id="lbl-page-shortcuts" for="opt-page-shortcuts">In-page shortcuts</label>
               <div class="setting-desc" id="desc-page-shortcuts"></div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="opt-page-shortcuts" />
+            <span class="switch">
+              <input type="checkbox" id="opt-page-shortcuts" aria-describedby="desc-page-shortcuts" />
               <span class="slider"></span>
-            </label>
+            </span>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-auto-zoom">Auto-zoom oversized viewports</div>
+              <label class="setting-title" id="lbl-auto-zoom" for="opt-auto-zoom">Auto-zoom oversized viewports</label>
               <div class="setting-desc" id="desc-auto-zoom"></div>
             </div>
-            <label class="switch">
-              <input type="checkbox" id="opt-auto-zoom" />
+            <span class="switch">
+              <input type="checkbox" id="opt-auto-zoom" aria-describedby="desc-auto-zoom" />
               <span class="slider"></span>
-            </label>
+            </span>
           </div>
 
           <div class="setting-row">
             <div class="setting-info">
-              <div class="setting-title" id="lbl-language">Language</div>
+              <label class="setting-title" id="lbl-language" for="opt-language">Language</label>
             </div>
             <select class="select" id="opt-language"></select>
           </div>
@@ -173,7 +173,7 @@
       </section>
 
       <!-- Tab 4: Backup -->
-      <section class="panel" id="panel-backup">
+      <section class="panel" id="panel-backup" role="tabpanel" aria-labelledby="nav-backup">
         <header class="panel-header">
           <div>
             <h1 id="heading-backup">Import & Export</h1>
@@ -212,7 +212,7 @@
 
   <!-- Preset Modal -->
   <div class="modal-backdrop hidden" id="preset-modal">
-    <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-head">
         <h2 id="modal-title">Add Preset</h2>
       </div>
@@ -257,8 +257,8 @@
         </div>
 
         <div class="field">
-          <label id="lbl-f-icon">Device Icon</label>
-          <div class="icon-picker" id="icon-picker"></div>
+          <span class="field-label" id="lbl-f-icon">Device Icon</span>
+          <div class="icon-picker" id="icon-picker" role="group" aria-labelledby="lbl-f-icon"></div>
         </div>
 
         <div class="field">

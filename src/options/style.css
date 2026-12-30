@@ -412,8 +412,13 @@ body {
 }
 
 .setting-title {
+  display: block;
   font-size: 14px;
   font-weight: 600;
+}
+
+label.setting-title {
+  cursor: pointer;
 }
 
 .setting-desc {
@@ -432,9 +437,14 @@ body {
 }
 
 .switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
   opacity: 0;
-  width: 0;
-  height: 0;
+  cursor: pointer;
+  z-index: 1;
 }
 
 .slider {
@@ -443,7 +453,7 @@ body {
   border-radius: 99px;
   background: var(--border-strong);
   cursor: pointer;
-  transition: background 160ms ease;
+  transition: background 160ms ease, box-shadow 140ms ease;
 }
 
 .slider::before {
@@ -465,6 +475,24 @@ body {
 
 .switch input:checked + .slider::before {
   transform: translateX(18px);
+}
+
+.switch input:focus-visible + .slider {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--accent-ring);
+}
+
+.nav-item:focus-visible,
+.pos-cell:focus-visible,
+.icon-opt:focus-visible,
+.icon-action:focus-visible,
+.btn-primary:focus-visible,
+.btn-secondary:focus-visible,
+.range-wrap input[type="range"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px var(--accent-ring);
 }
 
 /* Inputs & Selects */
@@ -641,7 +669,8 @@ body {
   gap: 5px;
 }
 
-.field label {
+.field label,
+.field .field-label {
   font-size: 12.5px;
   font-weight: 600;
   color: var(--text-secondary);
