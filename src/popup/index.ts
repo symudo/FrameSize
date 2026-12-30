@@ -516,7 +516,18 @@ function bindEvents(): void {
 }
 
 async function init(): Promise<void> {
-  const data = await loadAppData();
+  const dataPromise = loadAppData();
+  const dimsPromise = getPopupWindowId()
+    .then((windowId) =>
+      sendBg<CurrentDimensions>({
+        type: 'GET_CURRENT_DIMENSIONS',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      })
+    )
+    .catch(() => null);
+
+  const data = await dataPromise;
   presets = data.presets;
   settings = data.settings;
   t = createTranslator(settings.language);
@@ -525,16 +536,9 @@ async function init(): Promise<void> {
   bindEvents();
   renderPresets();
 
-  try {
-    const windowId = await getPopupWindowId();
-    const dims = await sendBg<CurrentDimensions>({
-      type: 'GET_CURRENT_DIMENSIONS',
-      screen: getPopupScreenWorkArea(),
-      windowId,
-    });
+  const dims = await dimsPromise;
+  if (dims) {
     updateMetricsUI(dims);
-  } catch {
-    // ignore
   }
 }
 
