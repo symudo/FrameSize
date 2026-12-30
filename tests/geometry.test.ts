@@ -103,8 +103,6 @@ describe('geometry', () => {
       availTop: 0,
       availWidth: 2560,
       availHeight: 1392,
-      screenWidth: 2560,
-      screenHeight: 1440,
       systemDpr: 1,
     });
 

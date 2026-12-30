@@ -24,8 +24,6 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     availTop: 0,
     availWidth: 1920,
     availHeight: 1040,
-    screenWidth: 1920,
-    screenHeight: 1080,
     systemDpr: 1,
   };
   const overhead = { dx: 16, dy: 88 };
@@ -154,8 +152,6 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       const metrics: ViewportMetrics = {
         innerWidth,
         innerHeight,
-        outerWidth: winState.width ?? 1280,
-        outerHeight: winState.height ?? 800,
         screen: workArea,
       };
       return metrics;
@@ -182,8 +178,8 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         bounds: {
           left: workArea.availLeft,
           top: workArea.availTop,
-          width: workArea.screenWidth ?? workArea.availWidth,
-          height: workArea.screenHeight ?? workArea.availHeight,
+          width: workArea.availWidth,
+          height: workArea.availHeight,
         },
         workArea: {
           left: workArea.availLeft,
@@ -356,8 +352,6 @@ describe('background IPC deduplication and parallelization', () => {
       availTop: 0,
       availWidth: 1920,
       availHeight: 1040,
-      screenWidth: 1920,
-      screenHeight: 1080,
       systemDpr: 1,
     };
     const env = createMockChromeEnv({ workArea: cached, cachedScreen: cached });
@@ -382,8 +376,6 @@ describe('background IPC deduplication and parallelization', () => {
       availTop: 0,
       availWidth: 1280,
       availHeight: 720,
-      screenWidth: 1280,
-      screenHeight: 720,
       systemDpr: 1.5,
     };
     const env = createMockChromeEnv({

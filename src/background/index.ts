@@ -6,6 +6,7 @@ import {
   computeTargetWindowSize,
   computeWindowPosition,
   isValidWorkArea,
+  MIN_WINDOW_SIZE,
   resolveDisplayWorkAreaForWindow,
 } from '../shared/geometry';
 import { isInjectableWebUrl, resolvePageStatus } from '../shared/pageStatus';
@@ -165,8 +166,6 @@ function areWorkAreasEqual(a?: ScreenWorkArea, b?: ScreenWorkArea): boolean {
     a.availTop === b.availTop &&
     a.availWidth === b.availWidth &&
     a.availHeight === b.availHeight &&
-    a.screenWidth === b.screenWidth &&
-    a.screenHeight === b.screenHeight &&
     a.systemDpr === b.systemDpr
   );
 }
@@ -523,9 +522,6 @@ export async function getCurrentDimensions(
     windowId: win.id ?? -1,
     windowWidth: win.width ?? 0,
     windowHeight: win.height ?? 0,
-    windowLeft: win.left ?? 0,
-    windowTop: win.top ?? 0,
-    windowState: win.state ?? 'normal',
     viewportWidth: metrics ? Math.round(metrics.innerWidth) : null,
     viewportHeight: metrics ? Math.round(metrics.innerHeight) : null,
     zoom,
@@ -769,11 +765,11 @@ export async function applyResize(
 
       if (Math.abs(errCssW) > 1 || Math.abs(errCssH) > 1) {
         const refinedW = Math.max(
-          200,
+          MIN_WINDOW_SIZE,
           Math.round((updatedWin.width ?? targetSize.width) + errCssW * effectiveZoom)
         );
         const refinedH = Math.max(
-          200,
+          MIN_WINDOW_SIZE,
           Math.round((updatedWin.height ?? targetSize.height) + errCssH * effectiveZoom)
         );
         const refinedPos = computeWindowPosition(
@@ -838,9 +834,6 @@ export async function applyResize(
     windowId: updatedWin.id ?? win.id,
     windowWidth: updatedWin.width ?? 0,
     windowHeight: updatedWin.height ?? 0,
-    windowLeft: updatedWin.left ?? 0,
-    windowTop: updatedWin.top ?? 0,
-    windowState: updatedWin.state ?? 'normal',
     viewportWidth: latestMetrics ? Math.round(latestMetrics.innerWidth) : null,
     viewportHeight: latestMetrics ? Math.round(latestMetrics.innerHeight) : null,
     zoom: effectiveZoom,

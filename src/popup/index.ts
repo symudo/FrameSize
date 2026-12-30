@@ -1,14 +1,19 @@
+import { $, createToastController, getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
-import { getBreakpointBadge } from '../shared/geometry';
+import { getBreakpointBadge, MIN_WINDOW_SIZE } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
+import {
+  formatPresetDimensions,
+  generatePresetId,
+  parseDimensionInputs,
+} from '../shared/presets';
 import { loadAppData, savePresets } from '../shared/storage';
 import type {
   CurrentDimensions,
   Preset,
   ResizeTarget,
   RuntimeMessage,
-  ScreenWorkArea,
   Settings,
 } from '../shared/types';
 
@@ -19,9 +24,8 @@ let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
 let t: (key: I18nKey) => string = createTranslator('auto');
-let toastTimer: number | null = null;
 
-const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+const showToast = createToastController('toast', 1800);
 
 async function getPopupWindowId(): Promise<number | undefined> {
   if (typeof popupWindowId === 'number' && popupWindowId >= 0) {
@@ -45,19 +49,6 @@ function showErrorToast(err: unknown): void {
   showToast(msg || 'Operation failed');
 }
 
-function getPopupScreenWorkArea(): ScreenWorkArea {
-  const scr = window.screen as Screen & { availLeft?: number; availTop?: number };
-  return {
-    availLeft: typeof scr.availLeft === 'number' ? scr.availLeft : 0,
-    availTop: typeof scr.availTop === 'number' ? scr.availTop : 0,
-    availWidth: scr.availWidth || 1920,
-    availHeight: scr.availHeight || 1080,
-    screenWidth: scr.width || undefined,
-    screenHeight: scr.height || undefined,
-    systemDpr: window.devicePixelRatio || 1,
-  };
-}
-
 async function sendBg<T>(message: RuntimeMessage): Promise<T> {
   const res = (await ext.runtime.sendMessage(message)) as {
     ok: boolean;
@@ -68,23 +59,6 @@ async function sendBg<T>(message: RuntimeMessage): Promise<T> {
     throw new Error(res?.error || 'Background error');
   }
   return res.data as T;
-}
-
-function showToast(text: string): void {
-  const el = $<HTMLDivElement>('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el.classList.remove('show');
-    toastTimer = null;
-  }, 1800);
-}
-
-function formatPresetDims(p: Preset): string {
-  const w = p.width !== null ? String(p.width) : 'Auto';
-  const h = p.height !== null ? String(p.height) : 'Auto';
-  return `${w} × ${h}`;
 }
 
 function isPresetMatchingCurrent(p: Preset): boolean {
@@ -151,7 +125,7 @@ async function reloadCurrentTab(): Promise<void> {
     const windowId = await getPopupWindowId();
     const dims = await sendBg<CurrentDimensions>({
       type: 'RELOAD_ACTIVE_TAB',
-      screen: getPopupScreenWorkArea(),
+      screen: getWindowScreenWorkArea(1920, 1080),
       windowId,
     });
     isReloadingTab = false;
@@ -173,7 +147,7 @@ async function loadCurrentDimensions(): Promise<void> {
     const windowId = await getPopupWindowId();
     const dims = await sendBg<CurrentDimensions>({
       type: 'GET_CURRENT_DIMENSIONS',
-      screen: getPopupScreenWorkArea(),
+      screen: getWindowScreenWorkArea(1920, 1080),
       windowId,
     });
     updateMetricsUI(dims);
@@ -217,7 +191,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   zoomPill.classList.toggle('hidden', zoomPct === 100 || pageStatus === 'restricted');
 
   const screenMeta = $<HTMLDivElement>('screen-meta');
-  const scr = dims.screen ?? getPopupScreenWorkArea();
+  const scr = dims.screen ?? getWindowScreenWorkArea(1920, 1080);
   if (scr && scr.availWidth > 0 && scr.availHeight > 0) {
     const scalePct = Math.round((scr.systemDpr ?? window.devicePixelRatio ?? 1) * 100);
     const leftSpan = document.createElement('span');
@@ -321,7 +295,7 @@ function renderPresets(): void {
 
     const dimsEl = document.createElement('span');
     dimsEl.className = 'preset-dims';
-    dimsEl.textContent = formatPresetDims(preset);
+    dimsEl.textContent = formatPresetDimensions(preset.width, preset.height);
     right.appendChild(dimsEl);
 
     if (preset.shortcut) {
@@ -380,7 +354,7 @@ async function applyPreset(presetId: string, popOut: boolean): Promise<void> {
     const dims = await sendBg<CurrentDimensions>({
       type: 'APPLY_PRESET',
       presetId,
-      screen: getPopupScreenWorkArea(),
+      screen: getWindowScreenWorkArea(1920, 1080),
       popOut,
       windowId,
     });
@@ -408,8 +382,8 @@ async function saveNewPreset(
   target: ResizeTarget
 ): Promise<void> {
   const newPreset: Preset = {
-    id: `p_${Date.now().toString(36)}`,
-    title: `${width ?? 'Auto'} × ${height ?? 'Auto'}`,
+    id: generatePresetId(),
+    title: formatPresetDimensions(width, height),
     width,
     height,
     target,
@@ -473,7 +447,7 @@ function bindStepKeys(input: HTMLInputElement): void {
     ev.preventDefault();
     const cur = Number(input.value || input.placeholder || 800);
     const delta = ev.key === 'ArrowUp' ? 10 : -10;
-    const next = Math.max(200, Math.min(9999, Math.round(cur + delta)));
+    const next = Math.max(MIN_WINDOW_SIZE, Math.min(9999, Math.round(cur + delta)));
     input.value = String(next);
   });
 }
@@ -484,7 +458,7 @@ function bindEvents(): void {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'CENTER_WINDOW',
-        screen: getPopupScreenWorkArea(),
+        screen: getWindowScreenWorkArea(1920, 1080),
         windowId,
       });
       updateMetricsUI(dims);
@@ -499,7 +473,7 @@ function bindEvents(): void {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'RESET_ZOOM',
-        screen: getPopupScreenWorkArea(),
+        screen: getWindowScreenWorkArea(1920, 1080),
         windowId,
       });
       updateMetricsUI(dims);
@@ -514,7 +488,7 @@ function bindEvents(): void {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'ROTATE_WINDOW',
-        screen: getPopupScreenWorkArea(),
+        screen: getWindowScreenWorkArea(1920, 1080),
         windowId,
       });
       updateMetricsUI(dims);
@@ -605,25 +579,9 @@ function bindEvents(): void {
     targetBtn.closest('.preset-item')?.scrollIntoView({ block: 'nearest' });
   });
 
-  const parseCustomInputs = (): { w: number | null; h: number | null } | null => {
-    const wRaw = wInput.value.trim();
-    const hRaw = hInput.value.trim();
-    const w = wRaw ? Number(wRaw) : null;
-    const h = hRaw ? Number(hRaw) : null;
-
-    if (w === null && h === null) return null;
-    if (
-      (w !== null && (!Number.isFinite(w) || w < 200)) ||
-      (h !== null && (!Number.isFinite(h) || h < 200))
-    ) {
-      return null;
-    }
-    return { w: w !== null ? Math.round(w) : null, h: h !== null ? Math.round(h) : null };
-  };
-
   $<HTMLFormElement>('custom-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
-    const parsed = parseCustomInputs();
+    const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
       showToast(t('invalidSize'));
       return;
@@ -633,11 +591,11 @@ function bindEvents(): void {
       const dims = await sendBg<CurrentDimensions>({
         type: 'APPLY_RESIZE',
         payload: {
-          width: parsed.w,
-          height: parsed.h,
+          width: parsed.width,
+          height: parsed.height,
           target: customTarget,
           alignment: 'center',
-          screen: getPopupScreenWorkArea(),
+          screen: getWindowScreenWorkArea(1920, 1080),
           windowId,
         },
       });
@@ -652,12 +610,12 @@ function bindEvents(): void {
   });
 
   $<HTMLButtonElement>('btn-save-custom').addEventListener('click', async () => {
-    const parsed = parseCustomInputs();
+    const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
       showToast(t('invalidSize'));
       return;
     }
-    await saveNewPreset(parsed.w, parsed.h, customTarget);
+    await saveNewPreset(parsed.width, parsed.height, customTarget);
   });
 }
 
@@ -667,7 +625,7 @@ export async function init(): Promise<void> {
     .then((windowId) =>
       sendBg<CurrentDimensions>({
         type: 'GET_CURRENT_DIMENSIONS',
-        screen: getPopupScreenWorkArea(),
+        screen: getWindowScreenWorkArea(1920, 1080),
         windowId,
       })
     )

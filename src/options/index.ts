@@ -1,4 +1,5 @@
 import { DEFAULT_PRESETS } from '../shared/defaults';
+import { $, createToastController } from '../shared/dom';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
@@ -9,6 +10,11 @@ import {
   getTabTrapTarget,
   resolveRestoreFocusTarget,
 } from './modalFocus';
+import {
+  formatPresetDimensions,
+  generatePresetId,
+  parseDimensionInputs,
+} from '../shared/presets';
 import {
   buildExportBundle,
   loadAppData,
@@ -36,20 +42,8 @@ let lastModalTrigger: HTMLElement | null = null;
 let lastModalPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
-let toastTimer: number | null = null;
 
-const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
-
-function showToast(text: string): void {
-  const el = $<HTMLDivElement>('toast');
-  el.textContent = text;
-  el.classList.add('show');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    el.classList.remove('show');
-    toastTimer = null;
-  }, 2400);
-}
+const showToast = createToastController('toast', 2400);
 
 function getAlignmentLabel(a: WindowAlignment): string {
   switch (a) {
@@ -453,7 +447,7 @@ function renderPresetTable(): void {
     sub.className = 'row-sub';
 
     const dims = document.createElement('span');
-    dims.textContent = `${preset.width ?? 'Auto'} × ${preset.height ?? 'Auto'}`;
+    dims.textContent = formatPresetDimensions(preset.width, preset.height);
     sub.appendChild(dims);
 
     const badge = document.createElement('span');
@@ -693,24 +687,15 @@ function bindEvents(): void {
   $<HTMLFormElement>('preset-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const title = $<HTMLInputElement>('f-title').value.trim();
-    const wRaw = $<HTMLInputElement>('f-width').value.trim();
-    const hRaw = $<HTMLInputElement>('f-height').value.trim();
-    const wNum = wRaw ? Number(wRaw) : null;
-    const hNum = hRaw ? Number(hRaw) : null;
-
-    if (wNum === null && hNum === null) {
+    const parsed = parseDimensionInputs(
+      $<HTMLInputElement>('f-width').value,
+      $<HTMLInputElement>('f-height').value
+    );
+    if (!parsed) {
       showToast(t('invalidSize'));
       return;
     }
-    if (
-      (wNum !== null && (!Number.isFinite(wNum) || wNum < 200)) ||
-      (hNum !== null && (!Number.isFinite(hNum) || hNum < 200))
-    ) {
-      showToast(t('invalidSize'));
-      return;
-    }
-    const width = wNum !== null ? Math.round(wNum) : null;
-    const height = hNum !== null ? Math.round(hNum) : null;
+    const { width, height } = parsed;
 
     const alignment = $<HTMLSelectElement>('f-alignment').value as WindowAlignment;
     const leftRaw = $<HTMLInputElement>('f-left').value.trim();
@@ -720,8 +705,8 @@ function bindEvents(): void {
     const shortcut = $<HTMLInputElement>('f-shortcut').value.trim() || undefined;
 
     const item: Preset = {
-      id: editingPresetId ?? `p_${Date.now().toString(36)}`,
-      title: title || `${width ?? 'Auto'} × ${height ?? 'Auto'}`,
+      id: editingPresetId ?? generatePresetId(),
+      title: title || formatPresetDimensions(width, height),
       width,
       height,
       target: $<HTMLSelectElement>('f-target').value as ResizeTarget,
@@ -874,7 +859,7 @@ function bindEvents(): void {
           existingIds.has(p.id)
             ? {
                 ...p,
-                id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                id: generatePresetId(),
               }
             : p
         );

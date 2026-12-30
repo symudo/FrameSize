@@ -1,6 +1,7 @@
 import { DEFAULT_PRESETS, DEFAULT_SETTINGS } from './defaults';
 import { ext } from './ext';
 import { normalizeShortcutString } from './geometry';
+import { formatPresetDimensions, generatePresetId } from './presets';
 import type {
   DeviceType,
   ExportBundle,
@@ -25,10 +26,6 @@ const VALID_ALIGNMENTS: Set<WindowAlignment> = new Set([
   'bottom-right',
   'custom',
 ]);
-
-function generateId(): string {
-  return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-}
 
 function sanitizePositiveInt(val: unknown): number | null {
   if (val === null || val === undefined || val === '') return null;
@@ -61,7 +58,7 @@ function mapLegacyAlignment(raw: unknown, hasCoords: boolean): WindowAlignment {
   return 'keep';
 }
 
-export function sanitizePreset(raw: unknown): Preset | null {
+function sanitizePreset(raw: unknown): Preset | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const width = sanitizePositiveInt(obj.width ?? obj.w);
@@ -78,10 +75,10 @@ export function sanitizePreset(raw: unknown): Preset | null {
     : undefined;
 
   const titleRaw = String(obj.title ?? obj.name ?? obj.desc ?? '').trim();
-  const fallbackTitle = `${width ?? 'Auto'} × ${height ?? 'Auto'}`;
+  const fallbackTitle = formatPresetDimensions(width, height);
 
   return {
-    id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : generateId(),
+    id: typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : generatePresetId(),
     title: titleRaw || fallbackTitle,
     width,
     height,
@@ -94,7 +91,7 @@ export function sanitizePreset(raw: unknown): Preset | null {
   };
 }
 
-export function sanitizeSettings(raw: unknown): Settings {
+function sanitizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const obj = raw as Record<string, unknown>;
 
@@ -341,7 +338,7 @@ export function parseImportedConfig(rawText: string): {
   const seen = new Set<string>();
   const deduped = presets.map((p) => {
     if (seen.has(p.id)) {
-      return { ...p, id: generateId() };
+      return { ...p, id: generatePresetId() };
     }
     seen.add(p.id);
     return p;
