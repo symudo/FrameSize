@@ -129,7 +129,7 @@ const ZH_MESSAGES = {
   importSuccess: '导入成功',
   importError: '文件格式无效，请检查 JSON 内容',
   settingsSaved: '设置已保存',
-  syncFallbackNotice: '云同步配额不足，已自动切换为本地保存',
+  syncFallbackNotice: '云同步失败，已关闭同步并保存到本地',
 } as const;
 
 export type I18nKey = keyof typeof ZH_MESSAGES;
@@ -262,7 +262,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   importSuccess: 'Imported successfully',
   importError: 'Invalid JSON file format',
   settingsSaved: 'Settings saved',
-  syncFallbackNotice: 'Sync storage quota exceeded; saved locally instead',
+  syncFallbackNotice: 'Sync failed; sync turned off and saved locally',
 };
 
 export function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {
