@@ -88,6 +88,8 @@ export interface WindowSnapshot {
   zoom?: number;
 }
 
+export type PageStatus = 'ready' | 'needs-reload' | 'restricted';
+
 export interface CurrentDimensions {
   windowId: number;
   windowWidth: number;
@@ -101,6 +103,7 @@ export interface CurrentDimensions {
   autoZoomApplied?: boolean;
   screen?: ScreenWorkArea;
   canUndo: boolean;
+  pageStatus: PageStatus;
   isRestrictedPage: boolean;
 }
 
@@ -136,6 +139,7 @@ export type RuntimeMessage =
   | { type: 'ROTATE_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'CENTER_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'RELOAD_ACTIVE_TAB'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'UNDO_RESIZE'; windowId?: number }
   | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
   | { type: 'QUERY_PAGE_METRICS' }
