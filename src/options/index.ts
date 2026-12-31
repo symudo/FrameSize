@@ -6,6 +6,17 @@ import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
 import { reorderItems } from '../shared/reorder';
 import {
+  countShortcutConflicts,
+  DEFAULT_BROWSER_COMMANDS,
+  diagnosePresetShortcuts,
+  evaluateDraftShortcut,
+  formatShortcutDiagnosticTooltip,
+  getBrowserCommandDisplayName,
+  getShortcutKey,
+  loadBrowserCommandShortcuts,
+  type BrowserCommandShortcut,
+} from '../shared/shortcuts';
+import {
   getFocusableElements,
   getTabTrapTarget,
   resolveRestoreFocusTarget,
@@ -43,6 +54,8 @@ let lastModalTrigger: HTMLElement | null = null;
 let lastModalPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
+let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
+let pendingReassignShortcutKey: string | null = null;
 
 const showToast = createToastController('toast', 2400);
 
@@ -97,6 +110,10 @@ function renderI18n(): void {
   $<HTMLParagraphElement>('subtitle-drag').textContent = t('dragToReorder');
   $<HTMLButtonElement>('btn-reset-defaults').textContent = t('resetDefaults');
   $<HTMLButtonElement>('btn-add-preset').textContent = `+ ${t('addPreset')}`;
+  $<HTMLSpanElement>('presets-shortcuts-banner-text').textContent = t(
+    'presetsShortcutsDisabledBanner'
+  );
+  $<HTMLButtonElement>('btn-goto-general-shortcuts').textContent = t('goToGeneralSettings');
 
   // Tooltip section
   $<HTMLHeadingElement>('heading-tooltip').textContent = t('tooltipSectionTitle');
@@ -222,6 +239,9 @@ function renderI18n(): void {
   );
 
   renderIconPicker();
+  if (!$<HTMLDivElement>('preset-modal').classList.contains('hidden')) {
+    renderModalShortcutStatus();
+  }
 }
 
 function renderIconPicker(): void {
@@ -369,6 +389,16 @@ function renderPresetTable(): void {
   const list = $<HTMLUListElement>('preset-table');
   list.textContent = '';
 
+  const shortcutDiagnostics = diagnosePresetShortcuts(presets, {
+    enablePageShortcuts: settings.enablePageShortcuts,
+    commands: browserCommands,
+  });
+  const hasAnyShortcut = presets.some((p) => Boolean(getShortcutKey(p.shortcut)));
+  $<HTMLDivElement>('presets-shortcuts-banner').classList.toggle(
+    'hidden',
+    settings.enablePageShortcuts || !hasAnyShortcut
+  );
+
   for (let idx = 0; idx < presets.length; idx++) {
     const preset = presets[idx];
     const li = document.createElement('li');
@@ -464,9 +494,18 @@ function renderPresetTable(): void {
     sub.appendChild(align);
 
     if (preset.shortcut) {
+      const diag = shortcutDiagnostics.get(preset.id);
       const kbd = document.createElement('span');
       kbd.className = 'kbd';
+      if (diag?.status === 'disabled') {
+        kbd.classList.add('kbd-disabled');
+      } else if (diag?.status === 'conflict') {
+        kbd.classList.add('kbd-conflict');
+      }
       kbd.textContent = preset.shortcut;
+      const tooltip = formatShortcutDiagnosticTooltip(preset.shortcut, diag, t);
+      kbd.title = tooltip;
+      kbd.setAttribute('aria-label', tooltip);
       sub.appendChild(kbd);
     }
 
@@ -539,10 +578,97 @@ function renderPresetTable(): void {
   }
 }
 
+function renderModalShortcutStatus(): void {
+  const statusEl = $<HTMLDivElement>('f-shortcut-status');
+  const rawShortcut = $<HTMLInputElement>('f-shortcut').value;
+  const evaluation = evaluateDraftShortcut(rawShortcut, presets, {
+    editingPresetId,
+    enablePageShortcuts: settings.enablePageShortcuts,
+    commands: browserCommands,
+  });
+
+  statusEl.replaceChildren();
+  statusEl.classList.remove('is-warning', 'is-info', 'is-disabled');
+
+  if (!evaluation.shortcut || !evaluation.normalizedKey) {
+    pendingReassignShortcutKey = null;
+    statusEl.classList.add('hidden');
+    return;
+  }
+
+  if (pendingReassignShortcutKey && pendingReassignShortcutKey !== evaluation.normalizedKey) {
+    pendingReassignShortcutKey = null;
+  }
+
+  if (evaluation.conflict?.kind === 'browser-command') {
+    pendingReassignShortcutKey = null;
+    const commandLabel = getBrowserCommandDisplayName(evaluation.conflict.command, t);
+    const text = document.createElement('span');
+    text.className = 'shortcut-status-text';
+    text.textContent = t('shortcutModalCommandWarning')
+      .replace('{shortcut}', evaluation.shortcut)
+      .replace('{command}', commandLabel);
+    statusEl.appendChild(text);
+    statusEl.classList.add('is-warning');
+    statusEl.classList.remove('hidden');
+    return;
+  }
+
+  if (evaluation.conflict?.kind === 'duplicate-preset') {
+    const conflictingTitle = evaluation.conflict.conflictingPresetTitle;
+    if (pendingReassignShortcutKey === evaluation.normalizedKey) {
+      const text = document.createElement('span');
+      text.className = 'shortcut-status-text';
+      text.textContent = t('shortcutModalReassignPending')
+        .replace('{shortcut}', evaluation.shortcut)
+        .replace('{title}', conflictingTitle);
+      statusEl.appendChild(text);
+      statusEl.classList.add('is-info');
+      statusEl.classList.remove('hidden');
+      return;
+    }
+
+    const text = document.createElement('span');
+    text.className = 'shortcut-status-text';
+    text.textContent = t('shortcutModalDuplicateWarning')
+      .replace('{shortcut}', evaluation.shortcut)
+      .replace('{title}', conflictingTitle);
+
+    const reassignBtn = document.createElement('button');
+    reassignBtn.type = 'button';
+    reassignBtn.className = 'shortcut-reassign-btn';
+    reassignBtn.id = 'btn-reassign-shortcut';
+    reassignBtn.textContent = t('shortcutReassignAction');
+    const targetKey = evaluation.normalizedKey;
+    reassignBtn.addEventListener('click', () => {
+      pendingReassignShortcutKey = targetKey;
+      renderModalShortcutStatus();
+    });
+
+    statusEl.append(text, reassignBtn);
+    statusEl.classList.add('is-warning');
+    statusEl.classList.remove('hidden');
+    return;
+  }
+
+  if (evaluation.isPageShortcutsDisabled) {
+    const text = document.createElement('span');
+    text.className = 'shortcut-status-text';
+    text.textContent = t('shortcutModalDisabledHint');
+    statusEl.appendChild(text);
+    statusEl.classList.add('is-disabled');
+    statusEl.classList.remove('hidden');
+    return;
+  }
+
+  statusEl.classList.add('hidden');
+}
+
 function openPresetModal(preset?: Preset): void {
   lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   lastModalPresetId = preset ? preset.id : null;
   editingPresetId = preset ? preset.id : null;
+  pendingReassignShortcutKey = null;
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
@@ -558,6 +684,7 @@ function openPresetModal(preset?: Preset): void {
 
   selectedIcon = preset?.icon ?? 'desktop';
   renderIconPicker();
+  renderModalShortcutStatus();
 
   const isCustomPos = ($<HTMLSelectElement>('f-alignment').value as WindowAlignment) === 'custom';
   $<HTMLDivElement>('custom-pos-fields').classList.toggle('hidden', !isCustomPos);
@@ -589,6 +716,7 @@ function closePresetModal(): void {
   });
 
   editingPresetId = null;
+  pendingReassignShortcutKey = null;
   lastModalTrigger = null;
   lastModalPresetId = null;
   restoreTarget?.focus();
@@ -619,6 +747,11 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('btn-add-preset').addEventListener('click', () => openPresetModal());
 
+  $<HTMLButtonElement>('btn-goto-general-shortcuts').addEventListener('click', () => {
+    activateTab('general');
+    $<HTMLInputElement>('opt-page-shortcuts').focus();
+  });
+
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
     if (!window.confirm(t('resetDefaultsConfirm'))) return;
     presets = DEFAULT_PRESETS.map((p) => ({ ...p }));
@@ -640,16 +773,22 @@ function bindEvents(): void {
     ev.preventDefault();
     if (ev.key === 'Backspace' || ev.key === 'Delete') {
       shortcutInput.value = '';
+      pendingReassignShortcutKey = null;
+      renderModalShortcutStatus();
       return;
     }
     const combo = normalizeShortcutFromEvent(ev);
     if (combo) {
       shortcutInput.value = combo;
+      pendingReassignShortcutKey = null;
+      renderModalShortcutStatus();
     }
   });
 
   $<HTMLButtonElement>('btn-clear-shortcut').addEventListener('click', () => {
     shortcutInput.value = '';
+    pendingReassignShortcutKey = null;
+    renderModalShortcutStatus();
   });
 
   $<HTMLButtonElement>('btn-cancel-modal').addEventListener('click', closePresetModal);
@@ -718,10 +857,23 @@ function bindEvents(): void {
       shortcut,
     };
 
+    const submittedShortcutKey = getShortcutKey(shortcut);
+    const shouldReassign = Boolean(
+      submittedShortcutKey && pendingReassignShortcutKey === submittedShortcutKey
+    );
+
+    const basePresets = shouldReassign
+      ? presets.map((p) =>
+          p.id !== item.id && getShortcutKey(p.shortcut) === submittedShortcutKey
+            ? { ...p, shortcut: undefined }
+            : p
+        )
+      : presets;
+
     if (editingPresetId) {
-      presets = presets.map((p) => (p.id === editingPresetId ? item : p));
+      presets = basePresets.map((p) => (p.id === editingPresetId ? item : p));
     } else {
-      presets = [...presets, item];
+      presets = [...basePresets, item];
     }
 
     const { usedFallback } = await persistPresets();
@@ -792,6 +944,10 @@ function bindEvents(): void {
 
   $<HTMLInputElement>('opt-page-shortcuts').addEventListener('change', async (ev) => {
     settings.enablePageShortcuts = (ev.target as HTMLInputElement).checked;
+    renderPresetTable();
+    if (!$<HTMLDivElement>('preset-modal').classList.contains('hidden')) {
+      renderModalShortcutStatus();
+    }
     await persistSettings();
   });
 
@@ -880,7 +1036,12 @@ function bindEvents(): void {
       syncSettingsControls();
       renderPresetTable();
       if (!usedFallback) {
-        showToast(t('importSuccess'));
+        const conflictCount = countShortcutConflicts(presets, browserCommands);
+        if (conflictCount > 0) {
+          showToast(t('importSuccessWithConflicts').replace('{count}', String(conflictCount)));
+        } else {
+          showToast(t('importSuccess'));
+        }
       }
     } catch {
       showToast(t('importError'));
@@ -889,9 +1050,10 @@ function bindEvents(): void {
 }
 
 async function init(): Promise<void> {
-  const data = await loadAppData();
+  const [data, commands] = await Promise.all([loadAppData(), loadBrowserCommandShortcuts()]);
   presets = data.presets;
   settings = data.settings;
+  browserCommands = commands;
   t = createTranslator(settings.language);
 
   renderI18n();

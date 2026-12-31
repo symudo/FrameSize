@@ -9,6 +9,13 @@ import {
   parseDimensionInputs,
 } from '../shared/presets';
 import { loadAppData, savePresets } from '../shared/storage';
+import {
+  DEFAULT_BROWSER_COMMANDS,
+  diagnosePresetShortcuts,
+  formatShortcutDiagnosticTooltip,
+  loadBrowserCommandShortcuts,
+  type BrowserCommandShortcut,
+} from '../shared/shortcuts';
 import type {
   CurrentDimensions,
   Preset,
@@ -23,6 +30,7 @@ let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
+let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let t: (key: I18nKey) => string = createTranslator('auto');
 
 const showToast = createToastController('toast', 1800);
@@ -267,6 +275,10 @@ function renderPresets(): void {
   }
 
   let buttonToRestore: HTMLButtonElement | null = null;
+  const shortcutDiagnostics = diagnosePresetShortcuts(presets, {
+    enablePageShortcuts: settings.enablePageShortcuts,
+    commands: browserCommands,
+  });
 
   for (const preset of presets) {
     const li = document.createElement('li');
@@ -299,9 +311,18 @@ function renderPresets(): void {
     right.appendChild(dimsEl);
 
     if (preset.shortcut) {
+      const diag = shortcutDiagnostics.get(preset.id);
       const kbd = document.createElement('span');
       kbd.className = 'kbd';
+      if (diag?.status === 'disabled') {
+        kbd.classList.add('kbd-disabled');
+      } else if (diag?.status === 'conflict') {
+        kbd.classList.add('kbd-conflict');
+      }
       kbd.textContent = preset.shortcut;
+      const tooltip = formatShortcutDiagnosticTooltip(preset.shortcut, diag, t);
+      kbd.title = tooltip;
+      kbd.setAttribute('aria-label', tooltip);
       right.appendChild(kbd);
     }
 
@@ -621,6 +642,7 @@ function bindEvents(): void {
 
 export async function init(): Promise<void> {
   const appDataPromise = loadAppData();
+  const commandsPromise = loadBrowserCommandShortcuts();
   const dimsPromise = getPopupWindowId()
     .then((windowId) =>
       sendBg<CurrentDimensions>({
@@ -631,9 +653,10 @@ export async function init(): Promise<void> {
     )
     .catch(() => null);
 
-  const data = await appDataPromise;
+  const [data, commands] = await Promise.all([appDataPromise, commandsPromise]);
   presets = data.presets;
   settings = data.settings;
+  browserCommands = commands;
   t = createTranslator(settings.language);
   applyDocumentLanguage(settings.language);
 

@@ -506,6 +506,22 @@ html, body {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+.kbd.kbd-disabled {
+  background: var(--surface);
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.kbd.kbd-conflict {
+  background: var(--warn-bg);
+  border-color: var(--warn-fg);
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+
 .popout-btn {
   display: inline-flex;
   align-items: center;

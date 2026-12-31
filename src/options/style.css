@@ -16,6 +16,8 @@
   --accent-ring: rgba(79, 70, 229, 0.22);
   --danger: #b91c1c;
   --danger-soft: rgba(185, 28, 28, 0.1);
+  --warn-bg: #fef3c7;
+  --warn-fg: #92400e;
   --badge-vp-bg: rgba(79, 70, 229, 0.1);
   --badge-vp-fg: #4f46e5;
   --badge-win-bg: rgba(14, 165, 233, 0.12);
@@ -45,6 +47,8 @@
     --accent-ring: rgba(99, 102, 241, 0.35);
     --danger: #f87171;
     --danger-soft: rgba(248, 113, 113, 0.15);
+    --warn-bg: rgba(245, 158, 11, 0.15);
+    --warn-fg: #fcd34d;
     --badge-vp-bg: rgba(129, 140, 248, 0.16);
     --badge-vp-fg: #a5b4fc;
     --badge-win-bg: rgba(56, 189, 248, 0.15);
@@ -387,8 +391,53 @@ body {
   border-radius: 5px;
   border: 1px solid var(--border-strong);
   background: var(--surface-subtle);
+  color: var(--text-secondary);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
+}
+
+.kbd.kbd-disabled {
+  background: var(--surface);
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+.kbd.kbd-conflict {
+  background: var(--warn-bg);
+  border-color: var(--warn-fg);
+  color: var(--warn-fg);
+  font-weight: 600;
+}
+
+.shortcuts-disabled-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.shortcuts-disabled-banner.hidden {
+  display: none;
+}
+
+.shortcuts-disabled-banner .banner-text {
+  flex: 1;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 12px;
+  flex-shrink: 0;
 }
 
 .row-actions {
@@ -729,6 +778,62 @@ label.setting-title {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+.shortcut-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.shortcut-status.hidden {
+  display: none;
+}
+
+.shortcut-status.is-warning {
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  border: 1px solid var(--warn-fg);
+}
+
+.shortcut-status.is-info {
+  background: var(--accent-soft);
+  color: var(--accent-fg);
+  border: 1px solid var(--accent-fg);
+}
+
+.shortcut-status.is-disabled {
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+  border: 1px dashed var(--border-strong);
+}
+
+.shortcut-status-text {
+  flex: 1 1 220px;
+}
+
+.shortcut-reassign-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--warn-fg);
+  background: var(--surface);
+  color: var(--warn-fg);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.shortcut-reassign-btn:hover {
+  background: var(--warn-bg);
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;
@@ -798,6 +903,7 @@ label.setting-title {
 .pos-cell:focus-visible,
 .icon-opt:focus-visible,
 .preset-row:focus-visible,
+.shortcut-reassign-btn:focus-visible,
 .range-wrap input[type="range"]:focus-visible {
   outline: 2px solid var(--accent-fg);
   outline-offset: 2px;
@@ -832,6 +938,10 @@ label.setting-title {
   .icon-opt,
   .slider,
   .badge,
+  .kbd,
+  .shortcuts-disabled-banner,
+  .shortcut-status,
+  .shortcut-reassign-btn,
   .modal,
   .toast {
     border: 1px solid ButtonBorder;
