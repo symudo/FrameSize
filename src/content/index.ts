@@ -9,6 +9,21 @@ import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../share
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
 if (window === window.top && !winGuard.__framesizeContentLoaded) {
   winGuard.__framesizeContentLoaded = true;
+  const TOOLTIP_HOST_ID = 'framesize-tooltip-host';
+  const OVERFLOW_STYLE_ID = 'framesize-overflow-highlight-style';
+  const OVERFLOW_ATTR = 'data-framesize-overflow';
+  const SKIP_OVERFLOW_TAGS = new Set([
+    'HTML',
+    'HEAD',
+    'BODY',
+    'SCRIPT',
+    'STYLE',
+    'LINK',
+    'META',
+    'TITLE',
+    'NOSCRIPT',
+  ]);
+
   let settings: Settings = { ...DEFAULT_SETTINGS };
   let presets: Preset[] = [];
   let hostEl: HTMLDivElement | null = null;
@@ -19,16 +34,108 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   let sepEl: HTMLSpanElement | null = null;
   let winItemEl: HTMLSpanElement | null = null;
   let winValEl: HTMLSpanElement | null = null;
+  let overflowEl: HTMLSpanElement | null = null;
   let hideTimer: number | null = null;
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
   let isReady = false;
+  let overflowHighlightActive = false;
 
-  const getMetrics = (): ViewportMetrics => ({
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
-  });
+  const measureHorizontalOverflowPx = (): number => {
+    const docEl = document.documentElement;
+    if (!docEl) return 0;
+    const delta = Math.max(0, Math.round(docEl.scrollWidth - docEl.clientWidth));
+    return delta <= 1 ? 0 : delta;
+  };
+
+  const clearOverflowMarks = (): void => {
+    document.querySelectorAll(`[${OVERFLOW_ATTR}]`).forEach((el) => {
+      el.removeAttribute(OVERFLOW_ATTR);
+    });
+  };
+
+  const clearOverflowHighlights = (): void => {
+    clearOverflowMarks();
+    document.getElementById(OVERFLOW_STYLE_ID)?.remove();
+    overflowHighlightActive = false;
+  };
+
+  const ensureOverflowHighlightStyle = (): void => {
+    if (document.getElementById(OVERFLOW_STYLE_ID)) return;
+    const style = document.createElement('style');
+    style.id = OVERFLOW_STYLE_ID;
+    style.textContent = `
+      [${OVERFLOW_ATTR}="true"] {
+        outline: 2px solid #ef4444 !important;
+        outline-offset: -2px !important;
+        box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.35) !important;
+      }
+    `;
+    (document.head ?? document.documentElement)?.appendChild(style);
+  };
+
+  const applyOverflowHighlights = (): void => {
+    clearOverflowMarks();
+    const overflowPx = measureHorizontalOverflowPx();
+    if (overflowPx <= 0) {
+      clearOverflowHighlights();
+      return;
+    }
+
+    ensureOverflowHighlightStyle();
+    const docEl = document.documentElement;
+    const clientWidth = docEl?.clientWidth ?? window.innerWidth;
+    const scrollLeft = window.scrollX || docEl?.scrollLeft || 0;
+    const root = document.body ?? docEl;
+
+    if (root) {
+      const candidates = root.querySelectorAll('*');
+      for (const el of candidates) {
+        if (
+          el.id === TOOLTIP_HOST_ID ||
+          el.closest?.(`#${TOOLTIP_HOST_ID}`) ||
+          SKIP_OVERFLOW_TAGS.has(el.tagName)
+        ) {
+          continue;
+        }
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 && rect.height <= 0) continue;
+        const absRight = rect.right + scrollLeft;
+        const absLeft = rect.left + scrollLeft;
+        if (absRight > clientWidth + 1 || absLeft < -1) {
+          el.setAttribute(OVERFLOW_ATTR, 'true');
+        }
+      }
+    }
+
+    overflowHighlightActive = true;
+  };
+
+  const syncOverflowHighlightsOnResize = (): number => {
+    const overflowPx = measureHorizontalOverflowPx();
+    if (overflowHighlightActive) {
+      if (overflowPx <= 0) {
+        clearOverflowHighlights();
+      } else {
+        applyOverflowHighlights();
+      }
+    }
+    return overflowPx;
+  };
+
+  const getMetrics = (): ViewportMetrics => {
+    const horizontalOverflowPx = measureHorizontalOverflowPx();
+    if (horizontalOverflowPx <= 0 && overflowHighlightActive) {
+      clearOverflowHighlights();
+    }
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
+      horizontalOverflowPx,
+      overflowHighlightActive,
+    };
+  };
 
   const ensureTooltipDom = (): HTMLDivElement => {
     if (tooltipEl && hostEl && document.documentElement.contains(hostEl)) {
@@ -114,6 +221,18 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
         height: 14px;
         background: rgba(255, 255, 255, 0.16);
       }
+      .fs-overflow {
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: rgba(245, 158, 11, 0.24);
+        border: 1px solid rgba(251, 191, 36, 0.45);
+        color: #fde68a;
+        font-size: 10px;
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
     `;
 
     tooltipEl = document.createElement('div');
@@ -142,7 +261,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     winValEl.className = 'fs-val';
     winItemEl.append(winLabel, winValEl);
 
-    tooltipEl.append(vpItemEl, sepEl, winItemEl);
+    overflowEl = document.createElement('span');
+    overflowEl.className = 'fs-overflow';
+    overflowEl.style.display = 'none';
+
+    tooltipEl.append(vpItemEl, sepEl, winItemEl, overflowEl);
 
     shadow.appendChild(style);
     shadow.appendChild(tooltipEl);
@@ -176,6 +299,12 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     if (vpItemEl) vpItemEl.style.display = showVp ? 'flex' : 'none';
     if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
     if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
+
+    const overflowPx = syncOverflowHighlightsOnResize();
+    if (overflowEl) {
+      overflowEl.textContent = overflowPx > 0 ? `⚠ +${overflowPx}px` : '';
+      overflowEl.style.display = overflowPx > 0 ? 'inline-block' : 'none';
+    }
 
     requestAnimationFrame(() => {
       el.classList.add('visible');
@@ -220,6 +349,9 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       if (window.innerWidth === lastInnerW && window.innerHeight === lastInnerH) return;
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
+      if (!settings.tooltipEnabled) {
+        syncOverflowHighlightsOnResize();
+      }
       showTooltip();
     },
     { passive: true }
@@ -250,9 +382,21 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       sendResponse(getMetrics());
       return false;
     }
+    if (message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
+      if (overflowHighlightActive) {
+        clearOverflowHighlights();
+      } else {
+        applyOverflowHighlights();
+      }
+      sendResponse(getMetrics());
+      return false;
+    }
     if (message.type === 'SHOW_TOOLTIP_HINT') {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
+      if (!settings.tooltipEnabled) {
+        syncOverflowHighlightsOnResize();
+      }
       showTooltip(message.windowWidth, message.windowHeight);
       sendResponse({ ok: true });
       return false;

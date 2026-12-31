@@ -370,6 +370,8 @@ export async function getCurrentDimensions(
     canUndo,
     pageStatus,
     isRestrictedPage: pageStatus === 'restricted',
+    horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
+    overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
   };
 }
 
@@ -681,6 +683,8 @@ export async function applyResize(
     canUndo,
     pageStatus: finalPageStatus,
     isRestrictedPage: finalPageStatus === 'restricted',
+    horizontalOverflowPx: latestMetrics ? (latestMetrics.horizontalOverflowPx ?? 0) : 0,
+    overflowHighlightActive: latestMetrics ? Boolean(latestMetrics.overflowHighlightActive) : false,
   };
 }
 
@@ -785,6 +789,23 @@ async function resetCurrentTabZoom(
     await setTabZoomSafe(tab.id, 1);
     await clearTabAutoZoomOrigin(tab.id);
     await sleep(40);
+  }
+  return getCurrentDimensions(hintScreen, false, win.id);
+}
+
+async function toggleOverflowHighlight(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
+  if (tab?.id !== undefined) {
+    try {
+      await ext.tabs.sendMessage(tab.id, {
+        type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT',
+      } satisfies RuntimeMessage);
+    } catch {
+      // ignore on restricted or non-injected pages
+    }
   }
   return getCurrentDimensions(hintScreen, false, win.id);
 }
@@ -963,6 +984,8 @@ export async function handleMessage(
       return centerCurrentWindow(message.screen, message.windowId ?? senderWindowId);
     case 'RESET_ZOOM':
       return resetCurrentTabZoom(message.screen, message.windowId ?? senderWindowId);
+    case 'TOGGLE_OVERFLOW_HIGHLIGHT':
+      return toggleOverflowHighlight(message.screen, message.windowId ?? senderWindowId);
     case 'RELOAD_ACTIVE_TAB':
       return reloadActiveTab(message.screen, message.windowId ?? senderWindowId);
     case 'UNDO_RESIZE':
@@ -994,7 +1017,11 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
   if (!message || typeof message !== 'object' || !('type' in message)) {
     return false;
   }
-  if (message.type === 'QUERY_PAGE_METRICS' || message.type === 'SHOW_TOOLTIP_HINT') {
+  if (
+    message.type === 'QUERY_PAGE_METRICS' ||
+    message.type === 'SHOW_TOOLTIP_HINT' ||
+    message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+  ) {
     return false;
   }
   handleMessage(message, sender?.tab?.windowId)

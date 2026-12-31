@@ -190,6 +190,20 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   zoomPill.title = t('resetZoomTitle');
   zoomPill.classList.toggle('hidden', zoomPct === 100 || pageStatus === 'restricted');
 
+  const overflowPill = $<HTMLButtonElement>('overflow-pill');
+  const overflowPx = dims.horizontalOverflowPx ?? 0;
+  const hasOverflow = pageStatus === 'ready' && overflowPx > 0;
+  const isHighlightActive = hasOverflow && Boolean(dims.overflowHighlightActive);
+  overflowPill.textContent = hasOverflow ? `⚠ +${overflowPx}px` : '';
+  overflowPill.classList.toggle('hidden', !hasOverflow);
+  overflowPill.classList.toggle('active', isHighlightActive);
+  overflowPill.setAttribute('aria-pressed', String(isHighlightActive));
+  const overflowLabel = isHighlightActive
+    ? t('overflowHighlightActiveTitle')
+    : t('overflowDetectedTitle');
+  overflowPill.title = hasOverflow ? overflowLabel : '';
+  overflowPill.setAttribute('aria-label', hasOverflow ? `${overflowLabel} (+${overflowPx}px)` : '');
+
   const screenMeta = $<HTMLDivElement>('screen-meta');
   const scr = dims.screen ?? getWindowScreenWorkArea(1920, 1080);
   if (scr && scr.availWidth > 0 && scr.availHeight > 0) {
@@ -478,6 +492,25 @@ function bindEvents(): void {
       });
       updateMetricsUI(dims);
       showToast(t('zoomResetToast'));
+    } catch (err) {
+      showErrorToast(err);
+    }
+  });
+
+  $<HTMLButtonElement>('overflow-pill').addEventListener('click', async () => {
+    try {
+      const windowId = await getPopupWindowId();
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+        screen: getWindowScreenWorkArea(1920, 1080),
+        windowId,
+      });
+      updateMetricsUI(dims);
+      showToast(
+        dims.overflowHighlightActive
+          ? t('overflowHighlightOnToast')
+          : t('overflowHighlightOffToast')
+      );
     } catch (err) {
       showErrorToast(err);
     }

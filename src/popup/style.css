@@ -229,6 +229,7 @@ html, body {
 .metric-label-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
 }
 
@@ -267,6 +268,33 @@ html, body {
 .zoom-pill:hover {
   background: var(--accent-fill);
   color: var(--accent-on-fill);
+}
+
+.overflow-pill {
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.overflow-pill:hover {
+  background: var(--error-bg);
+  color: var(--error-fg);
+  border-color: var(--error-border);
+}
+
+.overflow-pill.active {
+  background: var(--error-bg);
+  color: var(--error-fg);
+  border-color: var(--error-border);
 }
 
 .metric-value {
@@ -729,6 +757,7 @@ html, body {
 /* Focus indicators */
 .icon-btn:focus-visible,
 .zoom-pill:focus-visible,
+.overflow-pill:focus-visible,
 .banner-action-btn:focus-visible,
 .preset-apply-btn:focus-visible,
 .popout-btn:focus-visible,
@@ -775,6 +804,7 @@ html, body {
   .badge,
   .bp-pill,
   .zoom-pill,
+  .overflow-pill,
   .toast {
     border: 1px solid ButtonBorder;
   }
@@ -786,6 +816,7 @@ html, body {
 
   .icon-btn:focus-visible,
   .zoom-pill:focus-visible,
+  .overflow-pill:focus-visible,
   .banner-action-btn:focus-visible,
   .preset-apply-btn:focus-visible,
   .popout-btn:focus-visible,

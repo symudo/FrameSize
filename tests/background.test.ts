@@ -16,6 +16,8 @@ interface MockEnvOptions {
   cachedOverhead?: { dx: number; dy: number };
   autoZoomMap?: Record<string, number>;
   refinementError?: { dx: number; dy: number };
+  horizontalOverflowPx?: number;
+  overflowHighlightActive?: boolean;
 }
 
 function createMockChromeEnv(opts: MockEnvOptions = {}) {
@@ -29,6 +31,8 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const overhead = { dx: 16, dy: 88 };
   const tabId = opts.tabId ?? 101;
   let currentZoom = opts.zoom ?? 1;
+  let currentOverflowPx = opts.horizontalOverflowPx ?? 0;
+  let currentOverflowHighlightActive = opts.overflowHighlightActive ?? false;
   let winState: chrome.windows.Window = {
     id: 1,
     focused: true,
@@ -77,6 +81,13 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let updateCount = 0;
 
   let commandListener: ((command: string) => Promise<void> | void) | null = null;
+  let messageListener:
+    | ((
+        msg: { type: string },
+        sender: unknown,
+        sendResponse: (res: unknown) => void
+      ) => boolean | void)
+    | null = null;
 
   const localGet = vi.fn().mockImplementation(async (keys?: string | string[]) => {
     callOrder.push('storage.local.get');
@@ -165,8 +176,23 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         innerWidth,
         innerHeight,
         screen: workArea,
+        horizontalOverflowPx: currentOverflowPx,
+        overflowHighlightActive: currentOverflowHighlightActive,
       };
       return metrics;
+    }
+    if (msg.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
+      if (opts.restricted) {
+        throw new Error('Cannot access chrome:// URL');
+      }
+      currentOverflowHighlightActive = currentOverflowPx > 0 ? !currentOverflowHighlightActive : false;
+      return {
+        innerWidth: Math.round(((winState.width ?? 1280) - overhead.dx) / currentZoom),
+        innerHeight: Math.round(((winState.height ?? 800) - overhead.dy) / currentZoom),
+        screen: workArea,
+        horizontalOverflowPx: currentOverflowPx,
+        overflowHighlightActive: currentOverflowHighlightActive,
+      } satisfies ViewportMetrics;
     }
     return { ok: true };
   });
@@ -227,7 +253,19 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     },
     runtime: {
       onInstalled: { addListener: vi.fn() },
-      onMessage: { addListener: vi.fn() },
+      onMessage: {
+        addListener: vi.fn(
+          (
+            fn: (
+              msg: { type: string },
+              sender: unknown,
+              sendResponse: (res: unknown) => void
+            ) => boolean | void
+          ) => {
+            messageListener = fn;
+          }
+        ),
+      },
     },
     commands: {
       onCommand: {
@@ -247,6 +285,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     sessionStore,
     callOrder,
     getCommandListener: () => commandListener,
+    getMessageListener: () => messageListener,
     spies: {
       localGet,
       sessionGet,
@@ -480,5 +519,96 @@ describe('background IPC deduplication and parallelization', () => {
       (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
     );
     expect(metricCalls).toHaveLength(1);
+    expect(dims.horizontalOverflowPx).toBe(0);
+    expect(dims.overflowHighlightActive).toBe(false);
+  });
+
+  it('propagates horizontalOverflowPx and overflowHighlightActive in getCurrentDimensions and applyResize', async () => {
+    const env = createMockChromeEnv({
+      horizontalOverflowPx: 42,
+      overflowHighlightActive: true,
+    });
+    vi.resetModules();
+    const { getCurrentDimensions, applyResize } = await import('../src/background/index');
+
+    const current = await getCurrentDimensions(undefined, false, 1);
+    expect(current.horizontalOverflowPx).toBe(42);
+    expect(current.overflowHighlightActive).toBe(true);
+
+    const resized = await applyResize({
+      width: 1024,
+      height: 768,
+      target: 'viewport',
+      alignment: 'center',
+      windowId: 1,
+    });
+    expect(resized.horizontalOverflowPx).toBe(42);
+    expect(resized.overflowHighlightActive).toBe(true);
+    expect(env.spies.tabsSendMessage).toHaveBeenCalledWith(101, { type: 'QUERY_PAGE_METRICS' });
+  });
+
+  it('routes TOGGLE_OVERFLOW_HIGHLIGHT to active tab and returns updated dimensions', async () => {
+    const env = createMockChromeEnv({
+      horizontalOverflowPx: 64,
+      overflowHighlightActive: false,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const afterEnable = (await handleMessage({
+      type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+      windowId: 1,
+    })) as { horizontalOverflowPx: number; overflowHighlightActive: boolean };
+
+    expect(env.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
+      type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT',
+    });
+    expect(afterEnable.horizontalOverflowPx).toBe(64);
+    expect(afterEnable.overflowHighlightActive).toBe(true);
+
+    const afterDisable = (await handleMessage({
+      type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+      windowId: 1,
+    })) as { horizontalOverflowPx: number; overflowHighlightActive: boolean };
+
+    expect(afterDisable.horizontalOverflowPx).toBe(64);
+    expect(afterDisable.overflowHighlightActive).toBe(false);
+  });
+
+  it('ignores TOGGLE_PAGE_OVERFLOW_HIGHLIGHT in background runtime.onMessage guard', async () => {
+    const env = createMockChromeEnv();
+    vi.resetModules();
+    await import('../src/background/index');
+
+    const listener = env.getMessageListener();
+    expect(listener).toBeTypeOf('function');
+    const sendResponse = vi.fn();
+    const result = listener!({ type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' }, {}, sendResponse);
+
+    expect(result).toBe(false);
+    expect(sendResponse).not.toHaveBeenCalled();
+  });
+
+  it('handles TOGGLE_OVERFLOW_HIGHLIGHT gracefully on restricted pages', async () => {
+    createMockChromeEnv({
+      restricted: true,
+      horizontalOverflowPx: 30,
+      overflowHighlightActive: false,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const dims = (await handleMessage({
+      type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+      windowId: 1,
+    })) as {
+      isRestrictedPage: boolean;
+      horizontalOverflowPx: number;
+      overflowHighlightActive: boolean;
+    };
+
+    expect(dims.isRestrictedPage).toBe(true);
+    expect(dims.horizontalOverflowPx).toBe(0);
+    expect(dims.overflowHighlightActive).toBe(false);
   });
 });
