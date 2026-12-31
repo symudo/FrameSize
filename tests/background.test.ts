@@ -9,8 +9,10 @@ interface MockEnvOptions {
   syncEnabled?: boolean;
   window?: Partial<chrome.windows.Window>;
   tabId?: number;
+  tabUrl?: string;
   zoom?: number;
   restricted?: boolean;
+  metricsUnavailable?: boolean;
   workArea?: ScreenWorkArea;
   cachedScreen?: ScreenWorkArea;
   cachedOverhead?: { dx: number; dy: number };
@@ -29,6 +31,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const overhead = { dx: 16, dy: 88 };
   const tabId = opts.tabId ?? 101;
   let currentZoom = opts.zoom ?? 1;
+  let metricsUnavailable = Boolean(opts.restricted || opts.metricsUnavailable);
   let winState: chrome.windows.Window = {
     id: 1,
     focused: true,
@@ -40,7 +43,14 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     height: 808,
     left: 100,
     top: 100,
-    tabs: [{ id: tabId, active: true, windowId: 1 } as chrome.tabs.Tab],
+    tabs: [
+      {
+        id: tabId,
+        active: true,
+        windowId: 1,
+        ...(opts.tabUrl !== undefined ? { url: opts.tabUrl } : {}),
+      } as chrome.tabs.Tab,
+    ],
     ...opts.window,
   };
 
@@ -77,6 +87,14 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let updateCount = 0;
 
   let commandListener: ((command: string) => Promise<void> | void) | null = null;
+  type TabUpdatedListener = (
+    updatedTabId: number,
+    changeInfo: chrome.tabs.TabChangeInfo,
+    tab?: chrome.tabs.Tab
+  ) => void;
+  type TabRemovedListener = (removedTabId: number) => void;
+  const tabUpdatedListeners = new Set<TabUpdatedListener>();
+  const tabRemovedListeners = new Set<TabRemovedListener>();
 
   const localGet = vi.fn().mockImplementation(async (keys?: string | string[]) => {
     callOrder.push('storage.local.get');
@@ -149,8 +167,10 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const tabsSendMessage = vi.fn().mockImplementation(async (_tid: number, msg: { type: string }) => {
     callOrder.push(`tabs.sendMessage:${msg.type}`);
     if (msg.type === 'QUERY_PAGE_METRICS') {
-      if (opts.restricted) {
-        throw new Error('Cannot access chrome:// URL');
+      if (metricsUnavailable) {
+        throw new Error(
+          opts.restricted ? 'Cannot access chrome:// URL' : 'Could not establish connection'
+        );
       }
       let innerWidth = Math.round(((winState.width ?? 1280) - overhead.dx) / currentZoom);
       let innerHeight = Math.round(((winState.height ?? 800) - overhead.dy) / currentZoom);
@@ -169,6 +189,26 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       return metrics;
     }
     return { ok: true };
+  });
+
+  const tabsReload = vi.fn().mockImplementation(async (_tid: number) => {
+    callOrder.push('tabs.reload');
+  });
+
+  const tabsOnUpdatedAddListener = vi.fn((fn: TabUpdatedListener) => {
+    tabUpdatedListeners.add(fn);
+  });
+
+  const tabsOnUpdatedRemoveListener = vi.fn((fn: TabUpdatedListener) => {
+    tabUpdatedListeners.delete(fn);
+  });
+
+  const tabsOnRemovedAddListener = vi.fn((fn: TabRemovedListener) => {
+    tabRemovedListeners.add(fn);
+  });
+
+  const tabsOnRemovedRemoveListener = vi.fn((fn: TabRemovedListener) => {
+    tabRemovedListeners.delete(fn);
   });
 
   const tabsGetZoom = vi.fn().mockImplementation(async () => {
@@ -220,7 +260,15 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       sendMessage: tabsSendMessage,
       getZoom: tabsGetZoom,
       setZoom: tabsSetZoom,
-      onRemoved: { addListener: vi.fn() },
+      reload: tabsReload,
+      onUpdated: {
+        addListener: tabsOnUpdatedAddListener,
+        removeListener: tabsOnUpdatedRemoveListener,
+      },
+      onRemoved: {
+        addListener: tabsOnRemovedAddListener,
+        removeListener: tabsOnRemovedRemoveListener,
+      },
     },
     system: {
       display: { getInfo: displayGetInfo },
@@ -247,6 +295,21 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     sessionStore,
     callOrder,
     getCommandListener: () => commandListener,
+    setMetricsUnavailable: (value: boolean) => {
+      metricsUnavailable = value;
+    },
+    emitTabUpdated: (updatedTabId: number, changeInfo: chrome.tabs.TabChangeInfo) => {
+      for (const fn of Array.from(tabUpdatedListeners)) {
+        fn(updatedTabId, changeInfo);
+      }
+    },
+    emitTabRemoved: (removedTabId: number) => {
+      for (const fn of Array.from(tabRemovedListeners)) {
+        fn(removedTabId);
+      }
+    },
+    getActiveTabUpdatedListenerCount: () => tabUpdatedListeners.size,
+    getActiveTabRemovedListenerCount: () => tabRemovedListeners.size,
     spies: {
       localGet,
       sessionGet,
@@ -257,6 +320,11 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       tabsSendMessage,
       tabsGetZoom,
       tabsSetZoom,
+      tabsReload,
+      tabsOnUpdatedAddListener,
+      tabsOnUpdatedRemoveListener,
+      tabsOnRemovedAddListener,
+      tabsOnRemovedRemoveListener,
       displayGetInfo,
     },
   };
@@ -480,5 +548,216 @@ describe('background IPC deduplication and parallelization', () => {
       (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
     );
     expect(metricCalls).toHaveLength(1);
+  });
+});
+
+describe('background reload recovery and uninjected auto-zoom', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.resetModules();
+    const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
+    delete g.chrome;
+    delete g.browser;
+  });
+
+  it('applies oversized auto-zoom on uninjected https tabs and reports needs-reload', async () => {
+    const smallWorkArea: ScreenWorkArea = {
+      availLeft: 0,
+      availTop: 0,
+      availWidth: 1280,
+      availHeight: 720,
+      systemDpr: 1.5,
+    };
+    const env = createMockChromeEnv({
+      tabUrl: 'https://example.com',
+      metricsUnavailable: true,
+      workArea: smallWorkArea,
+      settings: { ...DEFAULT_SETTINGS, autoZoomOversized: true },
+      zoom: 1,
+    });
+    vi.resetModules();
+    const { applyResize } = await import('../src/background/index');
+
+    const dims = await applyResize({
+      width: 1920,
+      height: 1080,
+      target: 'viewport',
+      alignment: 'center',
+      windowId: 1,
+    });
+
+    expect(env.spies.tabsSetZoom).toHaveBeenCalledTimes(1);
+    expect(dims.pageStatus).toBe('needs-reload');
+    expect(dims.isRestrictedPage).toBe(false);
+    expect(dims.autoZoomApplied).toBe(true);
+    expect(dims.zoom).toBeLessThan(1);
+  });
+
+  it('skips auto-zoom on chrome:// tabs when QUERY_PAGE_METRICS fails and reports restricted', async () => {
+    const smallWorkArea: ScreenWorkArea = {
+      availLeft: 0,
+      availTop: 0,
+      availWidth: 1280,
+      availHeight: 720,
+      systemDpr: 1.5,
+    };
+    const env = createMockChromeEnv({
+      tabUrl: 'chrome://extensions',
+      metricsUnavailable: true,
+      workArea: smallWorkArea,
+      settings: { ...DEFAULT_SETTINGS, autoZoomOversized: true },
+      zoom: 1,
+    });
+    vi.resetModules();
+    const { applyResize } = await import('../src/background/index');
+
+    const dims = await applyResize({
+      width: 1920,
+      height: 1080,
+      target: 'viewport',
+      alignment: 'center',
+      windowId: 1,
+    });
+
+    expect(env.spies.tabsSetZoom).not.toHaveBeenCalled();
+    expect(dims.pageStatus).toBe('restricted');
+    expect(dims.isRestrictedPage).toBe(true);
+    expect(dims.autoZoomApplied).toBe(false);
+    expect(dims.zoom).toBe(1);
+  });
+
+  it('RELOAD_ACTIVE_TAB reloads injectable URLs and removes onUpdated and onRemoved listeners on completion', async () => {
+    const env = createMockChromeEnv({
+      tabUrl: 'https://example.com',
+      metricsUnavailable: true,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    // Module registration adds 1 permanent tabs.onRemoved listener (clearTabAutoZoomOrigin)
+    const baselineRemovedCount = env.getActiveTabRemovedListenerCount();
+    expect(env.getActiveTabUpdatedListenerCount()).toBe(0);
+
+    env.spies.tabsReload.mockImplementationOnce(async () => {
+      env.callOrder.push('tabs.reload');
+      // Content script becomes reachable once the reloaded page finishes loading
+      env.setMetricsUnavailable(false);
+      queueMicrotask(() => {
+        // Non-matching events should not prematurely resolve the waiter
+        env.emitTabUpdated(999, { status: 'complete' });
+        env.emitTabUpdated(101, { status: 'loading' });
+        env.emitTabUpdated(101, { status: 'complete' });
+      });
+    });
+
+    const dims = (await handleMessage({
+      type: 'RELOAD_ACTIVE_TAB',
+      windowId: 1,
+    })) as {
+      pageStatus: string;
+      isRestrictedPage: boolean;
+      viewportWidth: number | null;
+      viewportHeight: number | null;
+    };
+
+    expect(env.spies.tabsReload).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsReload).toHaveBeenCalledWith(101);
+    expect(env.spies.tabsOnUpdatedAddListener).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsOnUpdatedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsOnUpdatedRemoveListener).toHaveBeenCalledWith(
+      env.spies.tabsOnUpdatedAddListener.mock.calls[0][0]
+    );
+    expect(env.spies.tabsOnRemovedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.getActiveTabUpdatedListenerCount()).toBe(0);
+    expect(env.getActiveTabRemovedListenerCount()).toBe(baselineRemovedCount);
+
+    expect(dims.pageStatus).toBe('ready');
+    expect(dims.isRestrictedPage).toBe(false);
+    expect(dims.viewportWidth).toBe(1280);
+    expect(dims.viewportHeight).toBe(720);
+  });
+
+  it('RELOAD_ACTIVE_TAB skips chrome:// tabs without calling tabs.reload or registering listeners', async () => {
+    const env = createMockChromeEnv({
+      tabUrl: 'chrome://extensions',
+      metricsUnavailable: true,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const baselineRemovedCount = env.getActiveTabRemovedListenerCount();
+
+    const dims = (await handleMessage({
+      type: 'RELOAD_ACTIVE_TAB',
+      windowId: 1,
+    })) as {
+      pageStatus: string;
+      isRestrictedPage: boolean;
+    };
+
+    expect(env.spies.tabsReload).not.toHaveBeenCalled();
+    expect(env.spies.tabsOnUpdatedAddListener).not.toHaveBeenCalled();
+    expect(env.getActiveTabUpdatedListenerCount()).toBe(0);
+    expect(env.getActiveTabRemovedListenerCount()).toBe(baselineRemovedCount);
+    expect(dims.pageStatus).toBe('restricted');
+    expect(dims.isRestrictedPage).toBe(true);
+  });
+
+  it('RELOAD_ACTIVE_TAB cancels waiter and removes both listeners when tabs.reload rejects', async () => {
+    const env = createMockChromeEnv({
+      tabUrl: 'https://example.com',
+      metricsUnavailable: true,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const baselineRemovedCount = env.getActiveTabRemovedListenerCount();
+    env.spies.tabsReload.mockRejectedValueOnce(new Error('Tab reload failed'));
+
+    await expect(
+      handleMessage({
+        type: 'RELOAD_ACTIVE_TAB',
+        windowId: 1,
+      })
+    ).rejects.toThrow('Tab reload failed');
+
+    expect(env.spies.tabsOnUpdatedAddListener).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsOnUpdatedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsOnUpdatedRemoveListener).toHaveBeenCalledWith(
+      env.spies.tabsOnUpdatedAddListener.mock.calls[0][0]
+    );
+    expect(env.spies.tabsOnRemovedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.getActiveTabUpdatedListenerCount()).toBe(0);
+    expect(env.getActiveTabRemovedListenerCount()).toBe(baselineRemovedCount);
+  });
+
+  it('RELOAD_ACTIVE_TAB resolves and removes both listeners if the tab is removed mid-reload', async () => {
+    vi.useFakeTimers();
+    const env = createMockChromeEnv({
+      tabUrl: 'https://example.com',
+      metricsUnavailable: true,
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const baselineRemovedCount = env.getActiveTabRemovedListenerCount();
+    env.spies.tabsReload.mockImplementationOnce(async () => {
+      env.callOrder.push('tabs.reload');
+      queueMicrotask(() => {
+        env.emitTabRemoved(101);
+      });
+    });
+
+    const reloadPromise = handleMessage({
+      type: 'RELOAD_ACTIVE_TAB',
+      windowId: 1,
+    });
+    await vi.runAllTimersAsync();
+    await reloadPromise;
+
+    expect(env.spies.tabsOnUpdatedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.spies.tabsOnRemovedRemoveListener).toHaveBeenCalledTimes(1);
+    expect(env.getActiveTabUpdatedListenerCount()).toBe(0);
+    expect(env.getActiveTabRemovedListenerCount()).toBe(baselineRemovedCount);
   });
 });
