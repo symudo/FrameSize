@@ -233,17 +233,39 @@ async function disableSyncLocal(existingSettings?: Settings): Promise<void> {
   });
 }
 
+export class StorageWriteError extends Error {
+  readonly cause?: unknown;
+
+  constructor(message: string, cause?: unknown) {
+    super(message);
+    this.name = 'StorageWriteError';
+    this.cause = cause;
+  }
+}
+
+async function safeDisableSyncLocal(existingSettings?: Settings): Promise<void> {
+  try {
+    await disableSyncLocal(existingSettings);
+  } catch {
+    // Sync fallback is best-effort once local data write has already succeeded or failed independently.
+  }
+}
+
 export async function savePresets(presets: Preset[]): Promise<{ usedFallback: boolean }> {
   const useSync = await isSyncEnabledLocal();
   // 本地始终保留镜像，便于离线与快速读取
-  await ext.storage.local.set({ [KEY_PRESETS]: presets });
+  try {
+    await ext.storage.local.set({ [KEY_PRESETS]: presets });
+  } catch (err) {
+    throw new StorageWriteError('Failed to save presets to local storage', err);
+  }
 
   if (useSync && ext.storage.sync) {
     try {
       await ext.storage.sync.set({ [KEY_PRESETS]: presets });
       return { usedFallback: false };
     } catch {
-      await disableSyncLocal();
+      await safeDisableSyncLocal();
       return { usedFallback: true };
     }
   }
@@ -251,17 +273,21 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
 }
 
 export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
-  await ext.storage.local.set({
-    [KEY_SYNC_PREF]: settings.syncEnabled,
-    [KEY_SETTINGS]: settings,
-  });
+  try {
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: settings.syncEnabled,
+      [KEY_SETTINGS]: settings,
+    });
+  } catch (err) {
+    throw new StorageWriteError('Failed to save settings to local storage', err);
+  }
 
   if (settings.syncEnabled && ext.storage.sync) {
     try {
       await ext.storage.sync.set({ [KEY_SETTINGS]: settings });
       return { usedFallback: false };
     } catch {
-      await disableSyncLocal(settings);
+      await safeDisableSyncLocal(settings);
       return { usedFallback: true };
     }
   }
@@ -278,12 +304,16 @@ export async function enableCloudSync(
 ): Promise<{ usedFallback: boolean }> {
   const nextSettings: Settings = { ...settings, syncEnabled: true };
   if (!ext.storage.sync) {
-    await ext.storage.local.set({
-      [KEY_SYNC_PREF]: true,
-      [KEY_SETTINGS]: nextSettings,
-      [KEY_PRESETS]: presets,
-    });
-    return { usedFallback: false };
+    try {
+      await ext.storage.local.set({
+        [KEY_SYNC_PREF]: true,
+        [KEY_SETTINGS]: nextSettings,
+        [KEY_PRESETS]: presets,
+      });
+      return { usedFallback: false };
+    } catch (err) {
+      throw new StorageWriteError('Failed to persist cloud sync state locally', err);
+    }
   }
 
   try {
@@ -291,16 +321,56 @@ export async function enableCloudSync(
       [KEY_PRESETS]: presets,
       [KEY_SETTINGS]: nextSettings,
     });
+  } catch {
+    await safeDisableSyncLocal(settings);
+    return { usedFallback: true };
+  }
+
+  try {
     await ext.storage.local.set({
       [KEY_SYNC_PREF]: true,
       [KEY_SETTINGS]: nextSettings,
       [KEY_PRESETS]: presets,
     });
     return { usedFallback: false };
-  } catch {
-    await disableSyncLocal(settings);
-    return { usedFallback: true };
+  } catch (err) {
+    throw new StorageWriteError('Failed to persist cloud sync state locally', err);
   }
+}
+
+export async function mutatePresets(
+  updater: (current: Preset[]) => Preset[]
+): Promise<{ presets: Preset[]; usedFallback: boolean }> {
+  const { presets: currentPresets } = await loadAppData();
+  const nextPresets = updater(currentPresets);
+  const { usedFallback } = await savePresets(nextPresets);
+  return { presets: nextPresets, usedFallback };
+}
+
+export async function mutateSettings(
+  updater: (current: Settings) => Settings
+): Promise<{ settings: Settings; usedFallback: boolean }> {
+  const { settings: currentSettings } = await loadAppData();
+  const nextSettings = updater(currentSettings);
+  const { usedFallback } = await saveSettings(nextSettings);
+  return {
+    settings: usedFallback ? { ...nextSettings, syncEnabled: false } : nextSettings,
+    usedFallback,
+  };
+}
+
+export async function enableCloudSyncLatest(): Promise<{
+  presets: Preset[];
+  settings: Settings;
+  usedFallback: boolean;
+}> {
+  const { presets: latestPresets, settings: latestSettings } = await loadAppData();
+  const { usedFallback } = await enableCloudSync(latestPresets, latestSettings);
+  return {
+    presets: latestPresets,
+    settings: { ...latestSettings, syncEnabled: !usedFallback },
+    usedFallback,
+  };
 }
 
 export async function initializeStorageDefaults(): Promise<void> {

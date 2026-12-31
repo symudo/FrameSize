@@ -17,11 +17,12 @@ import {
 } from '../shared/presets';
 import {
   buildExportBundle,
-  enableCloudSync,
+  enableCloudSyncLatest,
   loadAppData,
+  mutatePresets,
+  mutateSettings,
   parseImportedConfig,
-  savePresets,
-  saveSettings,
+  STORAGE_KEYS,
 } from '../shared/storage';
 import type {
   BreakpointPreset,
@@ -43,8 +44,17 @@ let lastModalTrigger: HTMLElement | null = null;
 let lastModalPresetId: string | null = null;
 let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
+let pendingStorageReload = false;
+let reloadSeq = 0;
+let storageListenerRegistered = false;
 
 const showToast = createToastController('toast', 2400);
+
+function isPresetModalOpen(): boolean {
+  return (
+    editingPresetId !== null || !$<HTMLDivElement>('preset-modal').classList.contains('hidden')
+  );
+}
 
 function getAlignmentLabel(a: WindowAlignment): string {
   switch (a) {
@@ -198,17 +208,23 @@ function renderI18n(): void {
   $<HTMLButtonElement>('btn-cancel-modal').textContent = t('cancel');
   $<HTMLButtonElement>('btn-save-modal').textContent = t('save');
 
+  const modalOpen = isPresetModalOpen();
+  const targetSelect = $<HTMLSelectElement>('f-target');
+  const alignmentSelect = $<HTMLSelectElement>('f-alignment');
+  const currentTarget = modalOpen && targetSelect.value ? targetSelect.value : 'viewport';
+  const currentAlignment = modalOpen && alignmentSelect.value ? alignmentSelect.value : 'center';
+
   populateSelect(
-    $<HTMLSelectElement>('f-target'),
+    targetSelect,
     [
       { value: 'viewport', label: t('targetViewport') },
       { value: 'window', label: t('targetWindow') },
     ],
-    'viewport'
+    currentTarget
   );
 
   populateSelect(
-    $<HTMLSelectElement>('f-alignment'),
+    alignmentSelect,
     [
       { value: 'keep', label: t('alignKeep') },
       { value: 'center', label: t('alignCenter') },
@@ -218,7 +234,7 @@ function renderI18n(): void {
       { value: 'bottom-right', label: t('alignBottomRight') },
       { value: 'custom', label: t('alignCustom') },
     ],
-    'center'
+    currentAlignment
   );
 
   renderIconPicker();
@@ -274,26 +290,104 @@ function syncSettingsControls(): void {
   }
 }
 
-async function persistPresets(): Promise<{ usedFallback: boolean }> {
-  const res = await savePresets(presets);
-  if (res.usedFallback) {
-    settings.syncEnabled = false;
-    syncSettingsControls();
-    showToast(t('syncFallbackNotice'));
+async function reloadFromStorage(): Promise<void> {
+  if (isReordering || dragSourceId !== null) {
+    pendingStorageReload = true;
+    return;
   }
-  return res;
+
+  const seq = ++reloadSeq;
+  let data: { presets: Preset[]; settings: Settings };
+  try {
+    data = await loadAppData();
+  } catch {
+    return;
+  }
+
+  if (seq !== reloadSeq) return;
+  if (isReordering || dragSourceId !== null) {
+    pendingStorageReload = true;
+    return;
+  }
+
+  const prevLanguage = settings?.language;
+  const presetsChanged = JSON.stringify(presets) !== JSON.stringify(data.presets);
+  const languageChanged = prevLanguage !== data.settings.language;
+
+  presets = data.presets;
+  settings = data.settings;
+
+  if (languageChanged) {
+    t = createTranslator(settings.language);
+    renderI18n();
+  }
+
+  syncSettingsControls();
+  if (presetsChanged || languageChanged) {
+    renderPresetTable();
+  }
 }
 
-async function persistSettings(showMsg = true): Promise<{ usedFallback: boolean }> {
-  const res = await saveSettings(settings);
-  if (res.usedFallback) {
-    settings.syncEnabled = false;
-    syncSettingsControls();
-    showToast(t('syncFallbackNotice'));
-  } else if (showMsg) {
-    showToast(t('settingsSaved'));
+function flushPendingStorageReload(): void {
+  if (pendingStorageReload && !isReordering && dragSourceId === null) {
+    pendingStorageReload = false;
+    void reloadFromStorage();
   }
-  return res;
+}
+
+async function persistPresets(
+  updater: (current: Preset[]) => Preset[]
+): Promise<{ ok: boolean; usedFallback: boolean }> {
+  const prevPresets = presets;
+  const prevSettings = { ...settings };
+  try {
+    const res = await mutatePresets(updater);
+    presets = res.presets;
+    if (res.usedFallback) {
+      settings = { ...settings, syncEnabled: false };
+      syncSettingsControls();
+      showToast(t('syncFallbackNotice'));
+    }
+    return { ok: true, usedFallback: res.usedFallback };
+  } catch (err) {
+    console.error('[FrameSize]', err);
+    presets = prevPresets;
+    settings = prevSettings;
+    syncSettingsControls();
+    renderPresetTable();
+    showToast(t('saveFailedNotice'));
+    return { ok: false, usedFallback: false };
+  }
+}
+
+async function persistSettings(
+  updater: (current: Settings) => Settings,
+  showMsg = true
+): Promise<{ ok: boolean; usedFallback: boolean }> {
+  const prevSettings = { ...settings };
+  try {
+    const res = await mutateSettings(updater);
+    const languageChanged = prevSettings.language !== res.settings.language;
+    settings = res.settings;
+    if (languageChanged) {
+      t = createTranslator(settings.language);
+      renderI18n();
+      renderPresetTable();
+    }
+    syncSettingsControls();
+    if (res.usedFallback) {
+      showToast(t('syncFallbackNotice'));
+    } else if (showMsg) {
+      showToast(t('settingsSaved'));
+    }
+    return { ok: true, usedFallback: res.usedFallback };
+  } catch (err) {
+    console.error('[FrameSize]', err);
+    settings = prevSettings;
+    syncSettingsControls();
+    showToast(t('saveFailedNotice'));
+    return { ok: false, usedFallback: false };
+  }
 }
 
 type RowFocusControl = 'row' | 'move-up' | 'move-down' | 'edit' | 'delete';
@@ -315,15 +409,29 @@ async function movePresetTo(
   focusTarget?: { presetId: string; control: RowFocusControl }
 ): Promise<void> {
   if (isReordering) return;
-  const updated = reorderItems(presets, fromIdx, toIdx);
-  if (!updated) return;
+  const movedPreset = presets[fromIdx];
+  const targetPreset = presets[toIdx];
+  if (!movedPreset || !targetPreset || fromIdx === toIdx) return;
+
   isReordering = true;
   try {
-    const moved = updated[toIdx];
-    presets = updated;
-    await persistPresets();
+    const res = await persistPresets((current) => {
+      const currentFromIdx = current.findIndex((p) => p.id === movedPreset.id);
+      if (currentFromIdx < 0) return current;
+      const currentTargetIdx = current.findIndex((p) => p.id === targetPreset.id);
+      const resolvedToIdx =
+        currentTargetIdx >= 0
+          ? currentTargetIdx
+          : Math.max(0, Math.min(toIdx, current.length - 1));
+      return reorderItems(current, currentFromIdx, resolvedToIdx) ?? current;
+    });
+    if (!res.ok) return;
+
     renderPresetTable();
-    announceReorder(moved.title, toIdx, presets.length);
+    const finalIdx = presets.findIndex((p) => p.id === movedPreset.id);
+    if (finalIdx >= 0) {
+      announceReorder(presets[finalIdx].title, finalIdx, presets.length);
+    }
 
     if (focusTarget) {
       const escapedId =
@@ -362,6 +470,7 @@ async function movePresetTo(
     }
   } finally {
     isReordering = false;
+    flushPendingStorageReload();
   }
 }
 
@@ -408,6 +517,7 @@ function renderPresetTable(): void {
       for (const el of list.querySelectorAll('.drag-over')) {
         el.classList.remove('drag-over');
       }
+      flushPendingStorageReload();
     });
     li.addEventListener('dragover', (ev) => {
       ev.preventDefault();
@@ -528,9 +638,10 @@ function renderPresetTable(): void {
     delBtn.setAttribute('aria-label', `${t('delete')}: ${preset.title}`);
     setIconContent(delBtn, createUiIcon('trash'));
     delBtn.addEventListener('click', async () => {
-      presets = presets.filter((p) => p.id !== preset.id);
-      await persistPresets();
-      renderPresetTable();
+      const res = await persistPresets((current) => current.filter((p) => p.id !== preset.id));
+      if (res.ok) {
+        renderPresetTable();
+      }
     });
 
     actions.append(moveUpBtn, moveDownBtn, editBtn, delBtn);
@@ -621,10 +732,10 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('btn-reset-defaults').addEventListener('click', async () => {
     if (!window.confirm(t('resetDefaultsConfirm'))) return;
-    presets = DEFAULT_PRESETS.map((p) => ({ ...p }));
-    const { usedFallback } = await persistPresets();
+    const res = await persistPresets(() => DEFAULT_PRESETS.map((p) => ({ ...p })));
+    if (!res.ok) return;
     renderPresetTable();
-    if (!usedFallback) {
+    if (!res.usedFallback) {
       showToast(t('settingsSaved'));
     }
   });
@@ -718,95 +829,111 @@ function bindEvents(): void {
       shortcut,
     };
 
-    if (editingPresetId) {
-      presets = presets.map((p) => (p.id === editingPresetId ? item : p));
-    } else {
-      presets = [...presets, item];
-    }
-
-    const { usedFallback } = await persistPresets();
+    const targetEditId = editingPresetId;
+    const res = await persistPresets((current) => {
+      if (targetEditId) {
+        const exists = current.some((p) => p.id === targetEditId);
+        return exists
+          ? current.map((p) => (p.id === targetEditId ? item : p))
+          : [...current, item];
+      }
+      return [...current, item];
+    });
+    if (!res.ok) return;
     renderPresetTable();
     closePresetModal();
-    if (!usedFallback) {
+    if (!res.usedFallback) {
       showToast(t('settingsSaved'));
     }
   });
 
   // Tooltip settings
   $<HTMLInputElement>('opt-tooltip-enabled').addEventListener('change', async (ev) => {
-    settings.tooltipEnabled = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
+    const enabled = (ev.target as HTMLInputElement).checked;
+    await persistSettings((current) => ({ ...current, tooltipEnabled: enabled }));
   });
 
   $<HTMLSelectElement>('opt-tooltip-display').addEventListener('change', async (ev) => {
-    settings.tooltipDisplay = (ev.target as HTMLSelectElement).value as TooltipDisplayMode;
-    await persistSettings();
+    const display = (ev.target as HTMLSelectElement).value as TooltipDisplayMode;
+    await persistSettings((current) => ({ ...current, tooltipDisplay: display }));
   });
 
   $<HTMLSelectElement>('opt-breakpoint').addEventListener('change', async (ev) => {
-    settings.breakpointPreset = (ev.target as HTMLSelectElement).value as BreakpointPreset;
-    await persistSettings();
+    const breakpoint = (ev.target as HTMLSelectElement).value as BreakpointPreset;
+    await persistSettings((current) => ({ ...current, breakpointPreset: breakpoint }));
   });
 
   for (const cell of document.querySelectorAll<HTMLButtonElement>('.pos-cell')) {
     cell.addEventListener('click', async () => {
-      settings.tooltipPosition = cell.dataset.pos as TooltipPosition;
-      syncSettingsControls();
-      await persistSettings();
+      const nextPos = cell.dataset.pos as TooltipPosition;
+      await persistSettings((current) => ({ ...current, tooltipPosition: nextPos }));
     });
   }
 
   $<HTMLInputElement>('opt-tooltip-duration').addEventListener('input', (ev) => {
     const ms = Number((ev.target as HTMLInputElement).value);
-    settings.tooltipDuration = ms;
     $<HTMLSpanElement>('val-tooltip-duration').textContent =
       `${(ms / 1000).toFixed(2).replace(/\.?0+$/, '')} ${t('seconds')}`;
   });
-  $<HTMLInputElement>('opt-tooltip-duration').addEventListener('change', async () => {
-    await persistSettings();
+  $<HTMLInputElement>('opt-tooltip-duration').addEventListener('change', async (ev) => {
+    const ms = Number((ev.target as HTMLInputElement).value);
+    await persistSettings((current) => ({ ...current, tooltipDuration: ms }));
   });
 
   // General settings
   $<HTMLInputElement>('opt-close-popup').addEventListener('change', async (ev) => {
-    settings.closePopupOnResize = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
+    const closePopup = (ev.target as HTMLInputElement).checked;
+    await persistSettings((current) => ({ ...current, closePopupOnResize: closePopup }));
   });
 
   $<HTMLInputElement>('opt-sync-enabled').addEventListener('change', async (ev) => {
     const wantSync = (ev.target as HTMLInputElement).checked;
-    settings.syncEnabled = wantSync;
     if (!wantSync) {
-      await persistSettings();
+      await persistSettings((current) => ({ ...current, syncEnabled: false }));
       return;
     }
 
-    const res = await enableCloudSync(presets, settings);
-    if (res.usedFallback) {
-      settings.syncEnabled = false;
+    const prevPresets = presets;
+    const prevSettings = { ...settings };
+    try {
+      const res = await enableCloudSyncLatest();
+      const languageChanged = prevSettings.language !== res.settings.language;
+      presets = res.presets;
+      settings = res.settings;
+      if (languageChanged) {
+        t = createTranslator(settings.language);
+        renderI18n();
+      }
       syncSettingsControls();
-      showToast(t('syncFallbackNotice'));
-      return;
+      renderPresetTable();
+      if (res.usedFallback) {
+        showToast(t('syncFallbackNotice'));
+        return;
+      }
+      showToast(t('settingsSaved'));
+    } catch (err) {
+      console.error('[FrameSize]', err);
+      presets = prevPresets;
+      settings = prevSettings;
+      syncSettingsControls();
+      renderPresetTable();
+      showToast(t('saveFailedNotice'));
     }
-    showToast(t('settingsSaved'));
   });
 
   $<HTMLInputElement>('opt-page-shortcuts').addEventListener('change', async (ev) => {
-    settings.enablePageShortcuts = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
+    const enableShortcuts = (ev.target as HTMLInputElement).checked;
+    await persistSettings((current) => ({ ...current, enablePageShortcuts: enableShortcuts }));
   });
 
   $<HTMLInputElement>('opt-auto-zoom').addEventListener('change', async (ev) => {
-    settings.autoZoomOversized = (ev.target as HTMLInputElement).checked;
-    await persistSettings();
+    const autoZoom = (ev.target as HTMLInputElement).checked;
+    await persistSettings((current) => ({ ...current, autoZoomOversized: autoZoom }));
   });
 
   $<HTMLSelectElement>('opt-language').addEventListener('change', async (ev) => {
-    settings.language = (ev.target as HTMLSelectElement).value as LanguageSetting;
-    t = createTranslator(settings.language);
-    renderI18n();
-    syncSettingsControls();
-    renderPresetTable();
-    await persistSettings();
+    const nextLanguage = (ev.target as HTMLSelectElement).value as LanguageSetting;
+    await persistSettings((current) => ({ ...current, language: nextLanguage }));
   });
 
   $<HTMLButtonElement>('btn-open-shortcuts').addEventListener('click', () => {
@@ -845,50 +972,85 @@ function bindEvents(): void {
   fileInput.addEventListener('change', async () => {
     const file = fileInput.files?.[0];
     if (!file) return;
+    let imported: { presets: Preset[]; settings?: Settings };
     try {
       const text = await file.text();
-      const imported = parseImportedConfig(text);
-      const mode =
-        document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
-        'replace';
+      imported = parseImportedConfig(text);
+    } catch {
+      showToast(t('importError'));
+      return;
+    }
 
+    const mode =
+      document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
+      'replace';
+    const prevPresets = presets;
+    const prevSettings = { ...settings };
+    const prevLang = settings.language;
+
+    try {
       let usedFallback = false;
       if (mode === 'merge') {
-        const existingIds = new Set(presets.map((p) => p.id));
-        const appended = imported.presets.map((p) =>
-          existingIds.has(p.id)
-            ? {
-                ...p,
-                id: generatePresetId(),
-              }
-            : p
-        );
-        presets = [...presets, ...appended];
+        const presetsRes = await mutatePresets((current) => {
+          const existingIds = new Set(current.map((p) => p.id));
+          const appended = imported.presets.map((p) =>
+            existingIds.has(p.id)
+              ? {
+                  ...p,
+                  id: generatePresetId(),
+                }
+              : p
+          );
+          return [...current, ...appended];
+        });
+        presets = presetsRes.presets;
+        usedFallback = presetsRes.usedFallback;
+        if (usedFallback) {
+          settings = { ...settings, syncEnabled: false };
+        }
       } else {
-        presets = imported.presets;
         if (imported.settings) {
-          settings = imported.settings;
-          t = createTranslator(settings.language);
-          const settingsRes = await persistSettings(false);
+          const settingsRes = await mutateSettings(() => imported.settings!);
+          settings = settingsRes.settings;
           usedFallback = usedFallback || settingsRes.usedFallback;
+        }
+        const presetsRes = await mutatePresets(() => imported.presets);
+        presets = presetsRes.presets;
+        usedFallback = usedFallback || presetsRes.usedFallback;
+        if (usedFallback) {
+          settings = { ...settings, syncEnabled: false };
         }
       }
 
-      const presetsRes = await persistPresets();
-      usedFallback = usedFallback || presetsRes.usedFallback;
-      renderI18n();
+      if (settings.language !== prevLang) {
+        t = createTranslator(settings.language);
+        renderI18n();
+      }
       syncSettingsControls();
       renderPresetTable();
-      if (!usedFallback) {
-        showToast(t('importSuccess'));
+      showToast(t(usedFallback ? 'syncFallbackNotice' : 'importSuccess'));
+    } catch (err) {
+      console.error('[FrameSize]', err);
+      try {
+        const latest = await loadAppData();
+        presets = latest.presets;
+        settings = latest.settings;
+      } catch {
+        presets = prevPresets;
+        settings = prevSettings;
       }
-    } catch {
-      showToast(t('importError'));
+      if (settings.language !== prevLang) {
+        t = createTranslator(settings.language);
+        renderI18n();
+      }
+      syncSettingsControls();
+      renderPresetTable();
+      showToast(t('saveFailedNotice'));
     }
   });
 }
 
-async function init(): Promise<void> {
+export async function init(): Promise<void> {
   const data = await loadAppData();
   presets = data.presets;
   settings = data.settings;
@@ -898,6 +1060,20 @@ async function init(): Promise<void> {
   syncSettingsControls();
   renderPresetTable();
   bindEvents();
+
+  if (!storageListenerRegistered && ext.storage?.onChanged) {
+    storageListenerRegistered = true;
+    ext.storage.onChanged.addListener((changes) => {
+      if (
+        changes[STORAGE_KEYS.PRESETS] ||
+        changes[STORAGE_KEYS.SETTINGS] ||
+        changes[STORAGE_KEYS.SYNC_PREF]
+      ) {
+        void reloadFromStorage();
+      }
+    });
+  }
+
   const syncTabFromHash = (): void => {
     const hashTab = window.location.hash.replace(/^#(?:tab=)?/, '');
     if (hashTab) {
@@ -908,4 +1084,6 @@ async function init(): Promise<void> {
   window.addEventListener('hashchange', syncTabFromHash);
 }
 
-void init();
+if (typeof document !== 'undefined' && document.getElementById('preset-table')) {
+  void init();
+}

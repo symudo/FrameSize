@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { applyDocumentLanguage, resolveDocumentLang } from '../src/shared/i18n';
+import { applyDocumentLanguage, createTranslator, resolveDocumentLang } from '../src/shared/i18n';
 
 describe('i18n document language', () => {
   afterEach(() => {
@@ -27,5 +27,14 @@ describe('i18n document language', () => {
 
     expect(applyDocumentLanguage('zh', fakeDoc)).toBe('zh-CN');
     expect(fakeDoc.documentElement.lang).toBe('zh-CN');
+  });
+
+  it('provides bilingual saveFailedNotice translations', () => {
+    const zh = createTranslator('zh');
+    const en = createTranslator('en');
+
+    expect(zh('saveFailedNotice')).toBeTruthy();
+    expect(en('saveFailedNotice')).toBeTruthy();
+    expect(zh('saveFailedNotice')).not.toBe(en('saveFailedNotice'));
   });
 });

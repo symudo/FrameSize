@@ -8,7 +8,7 @@ import {
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
-import { loadAppData, savePresets } from '../shared/storage';
+import { loadAppData, mutatePresets } from '../shared/storage';
 import type {
   CurrentDimensions,
   Preset,
@@ -381,6 +381,8 @@ async function saveNewPreset(
   height: number | null,
   target: ResizeTarget
 ): Promise<void> {
+  const prevPresets = presets;
+  const prevSettings = { ...settings };
   const newPreset: Preset = {
     id: generatePresetId(),
     title: formatPresetDimensions(width, height),
@@ -390,13 +392,21 @@ async function saveNewPreset(
     icon: guessIconByWidth(width),
     alignment: 'center',
   };
-  presets = [...presets, newPreset];
-  const res = await savePresets(presets);
-  if (res.usedFallback) {
-    settings.syncEnabled = false;
+  try {
+    const res = await mutatePresets((current) => [...current, newPreset]);
+    presets = res.presets;
+    if (res.usedFallback) {
+      settings = { ...settings, syncEnabled: false };
+    }
+    renderPresets();
+    showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
+  } catch (err) {
+    console.error('[FrameSize]', err);
+    presets = prevPresets;
+    settings = prevSettings;
+    renderPresets();
+    showToast(t('saveFailedNotice'));
   }
-  renderPresets();
-  showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
 }
 
 function applyStaticLabels(): void {
