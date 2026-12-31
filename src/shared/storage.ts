@@ -58,7 +58,7 @@ function mapLegacyAlignment(raw: unknown, hasCoords: boolean): WindowAlignment {
   return 'keep';
 }
 
-function sanitizePreset(raw: unknown): Preset | null {
+export function sanitizePreset(raw: unknown): Preset | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const width = sanitizePositiveInt(obj.width ?? obj.w);
@@ -91,7 +91,17 @@ function sanitizePreset(raw: unknown): Preset | null {
   };
 }
 
-function sanitizeSettings(raw: unknown): Settings {
+export function sanitizePresets(
+  raw: unknown,
+  itemSanitizer: (item: unknown) => Preset | null = sanitizePreset
+): Preset[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_PRESETS.map((p) => ({ ...p }));
+  }
+  return raw.map(itemSanitizer).filter((p): p is Preset => p !== null);
+}
+
+export function sanitizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const obj = raw as Record<string, unknown>;
 
@@ -147,29 +157,30 @@ async function isSyncEnabledLocal(): Promise<boolean> {
   return DEFAULT_SETTINGS.syncEnabled;
 }
 
-async function readStorageKeys(keys: readonly string[]): Promise<{
+export async function readStorageKeys(keys: readonly string[]): Promise<{
   useSync: boolean;
   localData: Record<string, unknown>;
   syncData: Record<string, unknown> | null;
 }> {
   const localKeys = [KEY_SYNC_PREF, ...keys];
-  const localPromise = ext.storage.local
+  const localData = await ext.storage.local
     .get(localKeys)
     .then((res) => (res && typeof res === 'object' ? (res as Record<string, unknown>) : {}))
     .catch(() => ({} as Record<string, unknown>));
 
-  const syncPromise = ext.storage.sync
-    ? ext.storage.sync
-        .get([...keys])
-        .then((res) => (res && typeof res === 'object' ? (res as Record<string, unknown>) : {}))
-        .catch(() => null)
-    : Promise.resolve(null);
-
-  const [localData, syncData] = await Promise.all([localPromise, syncPromise]);
   const useSync =
     typeof localData[KEY_SYNC_PREF] === 'boolean'
       ? localData[KEY_SYNC_PREF]
       : DEFAULT_SETTINGS.syncEnabled;
+
+  if (!useSync || !ext.storage.sync) {
+    return { useSync, localData, syncData: null };
+  }
+
+  const syncData = await ext.storage.sync
+    .get([...keys])
+    .then((res) => (res && typeof res === 'object' ? (res as Record<string, unknown>) : {}))
+    .catch(() => null);
 
   return { useSync, localData, syncData };
 }
@@ -198,10 +209,7 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
       ? syncData[KEY_SETTINGS]
       : localData[KEY_SETTINGS];
 
-  const rawPresets = Array.isArray(rawPresetsCandidate) ? rawPresetsCandidate : null;
-  const presets = rawPresets
-    ? rawPresets.map(sanitizePreset).filter((p): p is Preset => p !== null)
-    : DEFAULT_PRESETS.map((p) => ({ ...p }));
+  const presets = sanitizePresets(rawPresetsCandidate);
 
   const settings = sanitizeSettings(rawSettingsCandidate);
   settings.syncEnabled = useSync;
