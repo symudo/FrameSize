@@ -120,6 +120,7 @@ function renderI18n(): void {
   populateSelect(
     $<HTMLSelectElement>('opt-breakpoint'),
     [
+      { value: 'auto', label: t('bpAuto') },
       { value: 'tailwind', label: t('bpTailwind') },
       { value: 'bootstrap', label: t('bpBootstrap') },
       { value: 'off', label: t('bpOff') },

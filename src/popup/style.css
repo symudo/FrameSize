@@ -340,6 +340,125 @@ html, body {
   display: none !important;
 }
 
+/* Breakpoints Strip */
+.breakpoints-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 9px;
+  box-shadow: var(--shadow-sm);
+  flex-shrink: 0;
+}
+
+.bp-strip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bp-strip-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.bp-skipped {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bp-edge-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.bp-edge-btn {
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.bp-edge-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.bp-edge-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.bp-edge-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bp-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 1px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.bp-chips::-webkit-scrollbar {
+  height: 4px;
+}
+
+.bp-chips::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+}
+
+.bp-chip {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.bp-chip:hover {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.bp-chip.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-fg);
+  color: var(--accent-fg);
+  font-weight: 700;
+}
+
 /* Presets */
 .presets-section {
   display: flex;
@@ -730,6 +849,8 @@ html, body {
 .icon-btn:focus-visible,
 .zoom-pill:focus-visible,
 .banner-action-btn:focus-visible,
+.bp-chip:focus-visible,
+.bp-edge-btn:focus-visible,
 .preset-apply-btn:focus-visible,
 .popout-btn:focus-visible,
 .seg-btn:focus-visible,
@@ -765,6 +886,9 @@ html, body {
 
 @media (forced-colors: active) {
   .metrics-card,
+  .breakpoints-strip,
+  .bp-chip,
+  .bp-edge-btn,
   .custom-panel,
   .preset-item,
   .input-chip,
@@ -780,6 +904,7 @@ html, body {
   }
 
   .preset-item.active,
+  .bp-chip.active,
   .seg-btn.active {
     border-color: Highlight;
   }
@@ -787,6 +912,8 @@ html, body {
   .icon-btn:focus-visible,
   .zoom-pill:focus-visible,
   .banner-action-btn:focus-visible,
+  .bp-chip:focus-visible,
+  .bp-edge-btn:focus-visible,
   .preset-apply-btn:focus-visible,
   .popout-btn:focus-visible,
   .seg-btn:focus-visible,

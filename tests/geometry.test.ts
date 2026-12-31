@@ -200,4 +200,14 @@ describe('geometry', () => {
     expect(getBreakpointBadge(1280, 'off')).toBeNull();
     expect(getBreakpointBadge(null, 'tailwind')).toBeNull();
   });
+
+  it('resolves auto breakpoint mode from detected page widths and falls back cleanly when none exist', () => {
+    expect(getBreakpointBadge(768, 'auto', [600, 768, 1024])).toBe('768px');
+    expect(getBreakpointBadge(900, 'auto', [600, 768, 1024])).toBe('768px');
+    expect(getBreakpointBadge(500, 'auto', [600, 768, 1024])).toBe('<600px');
+
+    // Fallback to static Tailwind badge when no page breakpoints are detected
+    expect(getBreakpointBadge(1024, 'auto', [])).toBe('lg');
+    expect(getBreakpointBadge(1024, 'auto')).toBe('lg');
+  });
 });

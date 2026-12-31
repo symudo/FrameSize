@@ -118,6 +118,7 @@ function sanitizeSettings(raw: unknown): Settings {
         ? display
         : DEFAULT_SETTINGS.tooltipDisplay,
     breakpointPreset:
+      obj.breakpointPreset === 'auto' ||
       obj.breakpointPreset === 'tailwind' ||
       obj.breakpointPreset === 'bootstrap' ||
       obj.breakpointPreset === 'off'

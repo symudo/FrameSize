@@ -1,3 +1,7 @@
+import {
+  getActiveDetectedBreakpoint,
+  resolveEdgeAnchorBreakpoint,
+} from '../shared/breakpoints';
 import { $, createToastController, getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, MIN_WINDOW_SIZE } from '../shared/geometry';
@@ -20,6 +24,7 @@ import type {
 let presets: Preset[] = [];
 let settings!: Settings;
 let currentDims: CurrentDimensions | null = null;
+let selectedBreakpointWidth: number | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
@@ -179,7 +184,11 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const bpPill = $<HTMLSpanElement>('bp-pill');
   const bp =
     dims.viewportWidth !== null
-      ? getBreakpointBadge(dims.viewportWidth, settings.breakpointPreset)
+      ? getBreakpointBadge(
+          dims.viewportWidth,
+          settings.breakpointPreset,
+          dims.breakpoints?.widths
+        )
       : null;
   bpPill.textContent = bp ?? '';
   bpPill.classList.toggle('hidden', !bp);
@@ -228,7 +237,112 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   wInput.placeholder = String(refW);
   hInput.placeholder = String(refH);
 
+  renderBreakpointsStrip(dims, pageStatus);
   renderPresets();
+}
+
+function renderBreakpointsStrip(
+  dims: CurrentDimensions,
+  pageStatus: CurrentDimensions['pageStatus']
+): void {
+  const strip = $<HTMLElement>('breakpoints-strip');
+  const chipsEl = $<HTMLDivElement>('bp-chips');
+  const skippedEl = $<HTMLSpanElement>('bp-skipped');
+  const minusBtn = $<HTMLButtonElement>('btn-bp-minus');
+  const plusBtn = $<HTMLButtonElement>('btn-bp-plus');
+
+  const widths = dims.breakpoints?.widths ?? [];
+  const skipped = dims.breakpoints?.skippedCrossOriginSheets ?? 0;
+
+  if (pageStatus !== 'ready' || settings.breakpointPreset === 'off' || widths.length === 0) {
+    selectedBreakpointWidth = null;
+    chipsEl.replaceChildren();
+    skippedEl.textContent = '';
+    skippedEl.classList.add('hidden');
+    strip.classList.add('hidden');
+    return;
+  }
+
+  if (selectedBreakpointWidth !== null && !widths.includes(selectedBreakpointWidth)) {
+    selectedBreakpointWidth = null;
+  }
+
+  const activeWidth = getActiveDetectedBreakpoint(dims.viewportWidth, widths);
+  const anchorWidth = resolveEdgeAnchorBreakpoint(
+    dims.viewportWidth,
+    widths,
+    selectedBreakpointWidth
+  );
+
+  if (skipped > 0) {
+    skippedEl.textContent = t('bpSkippedCrossOrigin').replace('{count}', String(skipped));
+    skippedEl.classList.remove('hidden');
+  } else {
+    skippedEl.textContent = '';
+    skippedEl.classList.add('hidden');
+  }
+
+  if (anchorWidth !== null) {
+    const minusTarget = Math.max(1, anchorWidth - 1);
+    const plusTarget = anchorWidth + 1;
+    minusBtn.disabled = false;
+    plusBtn.disabled = false;
+    setAccessibleButtonLabel(
+      minusBtn,
+      t('bpEdgeMinusTitle').replace('{width}', String(minusTarget))
+    );
+    setAccessibleButtonLabel(
+      plusBtn,
+      t('bpEdgePlusTitle').replace('{width}', String(plusTarget))
+    );
+  } else {
+    minusBtn.disabled = true;
+    plusBtn.disabled = true;
+  }
+
+  const chipNodes: HTMLButtonElement[] = [];
+  for (const w of widths) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isActive = activeWidth === w;
+    btn.className = isActive ? 'bp-chip active' : 'bp-chip';
+    btn.dataset.width = String(w);
+    btn.textContent = String(w);
+    btn.setAttribute('aria-pressed', String(isActive));
+    setAccessibleButtonLabel(btn, t('bpChipTitle').replace('{width}', String(w)));
+    btn.addEventListener('click', () => {
+      selectedBreakpointWidth = w;
+      void applyBreakpointWidth(w);
+    });
+    chipNodes.push(btn);
+  }
+
+  chipsEl.replaceChildren(...chipNodes);
+  strip.classList.remove('hidden');
+}
+
+async function applyBreakpointWidth(width: number): Promise<void> {
+  try {
+    const windowId = await getPopupWindowId();
+    const dims = await sendBg<CurrentDimensions>({
+      type: 'APPLY_RESIZE',
+      payload: {
+        width,
+        height: null,
+        target: 'viewport',
+        alignment: 'keep',
+        screen: getWindowScreenWorkArea(1920, 1080),
+        windowId,
+      },
+    });
+    if (settings.closePopupOnResize) {
+      window.close();
+      return;
+    }
+    showAppliedFeedback(dims);
+  } catch (err) {
+    showErrorToast(err);
+  }
 }
 
 function setAccessibleButtonLabel(button: HTMLButtonElement, label: string): void {
@@ -435,6 +549,7 @@ function applyStaticLabels(): void {
 
   $<HTMLSpanElement>('lbl-viewport').textContent = t('currentViewport');
   $<HTMLSpanElement>('lbl-window').textContent = t('currentWindow');
+  $<HTMLHeadingElement>('lbl-breakpoints').textContent = t('breakpointsHeading');
   $<HTMLHeadingElement>('lbl-presets').textContent = t('presetsHeading');
   $<HTMLSpanElement>('lbl-w').textContent = t('width');
   $<HTMLSpanElement>('lbl-h').textContent = t('height');
@@ -532,6 +647,26 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('btn-settings').addEventListener('click', () => {
     void ext.runtime.openOptionsPage();
+  });
+
+  const handleEdgeJump = (delta: -1 | 1) => {
+    const widths = currentDims?.breakpoints?.widths ?? [];
+    const anchor = resolveEdgeAnchorBreakpoint(
+      currentDims?.viewportWidth ?? null,
+      widths,
+      selectedBreakpointWidth
+    );
+    if (anchor === null) return;
+    selectedBreakpointWidth = anchor;
+    void applyBreakpointWidth(Math.max(1, anchor + delta));
+  };
+
+  $<HTMLButtonElement>('btn-bp-minus').addEventListener('click', () => {
+    handleEdgeJump(-1);
+  });
+
+  $<HTMLButtonElement>('btn-bp-plus').addEventListener('click', () => {
+    handleEdgeJump(1);
   });
 
   for (const segBtn of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {

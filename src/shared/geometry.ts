@@ -1,3 +1,4 @@
+import { getActiveDetectedBreakpoint } from './breakpoints';
 import type {
   BreakpointPreset,
   FrameOverhead,
@@ -298,14 +299,20 @@ export function normalizeShortcutString(raw?: string): string | undefined {
 }
 
 /**
- * 根据 CSS 视口宽度返回主流前端框架断点名称（Tailwind CSS / Bootstrap 5）。
+ * 根据 CSS 视口宽度返回响应式断点名称（页面自动检测 / Tailwind CSS / Bootstrap 5）。
  */
 export function getBreakpointBadge(
   viewportWidth: number | null,
-  preset: BreakpointPreset
+  preset: BreakpointPreset,
+  detectedWidths?: readonly number[]
 ): string | null {
   if (preset === 'off' || viewportWidth === null || !Number.isFinite(viewportWidth) || viewportWidth <= 0) {
     return null;
+  }
+
+  if (preset === 'auto' && detectedWidths && detectedWidths.length > 0) {
+    const active = getActiveDetectedBreakpoint(viewportWidth, detectedWidths);
+    return active !== null ? `${active}px` : `<${detectedWidths[0]}px`;
   }
 
   if (preset === 'bootstrap') {
@@ -317,7 +324,7 @@ export function getBreakpointBadge(
     return 'xs';
   }
 
-  // Tailwind CSS default breakpoints
+  // Tailwind CSS default breakpoints (also used as fallback for auto mode when no page breakpoints exist)
   if (viewportWidth >= 1536) return '2xl';
   if (viewportWidth >= 1280) return 'xl';
   if (viewportWidth >= 1024) return 'lg';

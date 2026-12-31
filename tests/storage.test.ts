@@ -178,6 +178,15 @@ describe('storage import/export', () => {
     expect(() => parseImportedConfig('{bad json')).toThrow('INVALID_JSON');
     expect(() => parseImportedConfig(JSON.stringify({ presets: [] }))).toThrow('EMPTY_PRESETS');
   });
+
+  it('preserves breakpointPreset auto through export/import sanitization', () => {
+    const bundle = buildExportBundle(DEFAULT_PRESETS, {
+      ...DEFAULT_SETTINGS,
+      breakpointPreset: 'auto',
+    });
+    const parsed = parseImportedConfig(JSON.stringify(bundle));
+    expect(parsed.settings?.breakpointPreset).toBe('auto');
+  });
 });
 
 describe('storage sync quota fallback', () => {
@@ -324,6 +333,23 @@ describe('storage sync quota fallback', () => {
     expect(loaded.settings.syncEnabled).toBe(false);
     expect(loaded.settings.tooltipPosition).toBe('top-right');
     expect(loaded.settings.closePopupOnResize).toBe(false);
+  });
+
+  it('persists breakpointPreset auto through saveSettings and loadAppData without resetting to tailwind', async () => {
+    const { storage } = await loadStorageWithMock({
+      initialLocal: {
+        framesize_sync_enabled: false,
+      },
+    });
+
+    await storage.saveSettings({
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      breakpointPreset: 'auto',
+    });
+
+    const loaded = await storage.loadAppData();
+    expect(loaded.settings.breakpointPreset).toBe('auto');
   });
 
   it('allows re-enabling sync after trimming presets below the 8,192-byte limit and reverts if still over quota', async () => {

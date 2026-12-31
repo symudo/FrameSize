@@ -11,7 +11,7 @@ export type WindowAlignment =
 
 export type TooltipPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 export type TooltipDisplayMode = 'both' | 'viewport' | 'window';
-export type BreakpointPreset = 'tailwind' | 'bootstrap' | 'off';
+export type BreakpointPreset = 'auto' | 'tailwind' | 'bootstrap' | 'off';
 export type LanguageSetting = 'auto' | 'zh' | 'en';
 
 export interface Preset {
@@ -63,10 +63,16 @@ export interface SystemDisplayLike {
   displayZoomFactor?: number;
 }
 
+export interface PageBreakpoints {
+  widths: number[];
+  skippedCrossOriginSheets: number;
+}
+
 export interface ViewportMetrics {
   innerWidth: number;
   innerHeight: number;
   screen: ScreenWorkArea;
+  breakpoints?: PageBreakpoints;
 }
 
 export interface FrameOverhead {
@@ -98,6 +104,7 @@ export interface CurrentDimensions {
   canUndo: boolean;
   pageStatus: PageStatus;
   isRestrictedPage: boolean;
+  breakpoints?: PageBreakpoints;
 }
 
 export interface ResizePayload {

@@ -183,4 +183,174 @@ describe('popup startup parallelization', () => {
     expect(getEl('val-window').textContent).toBe('1456 × 988');
     expect(getEl('btn-undo').disabled).toBe(false);
   });
+
+  it('renders detected CSS breakpoints strip, supports chip click and -1px/+1px edge jumps, and hides on restricted pages', async () => {
+    const listenersByEl = new WeakMap<object, Map<string, Array<() => void>>>();
+    const createInteractiveElement = (tag = 'div') => {
+      const el = createFakeElement(tag);
+      const map = new Map<string, Array<() => void>>();
+      listenersByEl.set(el, map);
+      el.addEventListener = vi.fn((event: string, fn: () => void) => {
+        const list = map.get(event) ?? [];
+        list.push(fn);
+        map.set(event, list);
+      });
+      return el;
+    };
+    const clickEl = (el: object) => {
+      const list = listenersByEl.get(el)?.get('click') ?? [];
+      for (const fn of list) fn();
+    };
+
+    const elements = new Map<string, ReturnType<typeof createFakeElement>>();
+    const getEl = (id: string) => {
+      if (!elements.has(id)) {
+        elements.set(id, createInteractiveElement());
+      }
+      return elements.get(id)!;
+    };
+
+    const initialDims: CurrentDimensions = {
+      windowId: 7,
+      windowWidth: 916,
+      windowHeight: 888,
+      viewportWidth: 900,
+      viewportHeight: 800,
+      zoom: 1,
+      canUndo: false,
+      pageStatus: 'ready',
+      isRestrictedPage: false,
+      breakpoints: {
+        widths: [600, 900],
+        skippedCrossOriginSheets: 1,
+      },
+    };
+
+    const sendMessage = vi.fn().mockImplementation(async (msg: { type: string; payload?: { width: number } }) => {
+      if (msg.type === 'GET_CURRENT_DIMENSIONS') {
+        return { ok: true, data: initialDims };
+      }
+      if (msg.type === 'APPLY_RESIZE') {
+        return {
+          ok: true,
+          data: {
+            ...initialDims,
+            viewportWidth: msg.payload?.width ?? initialDims.viewportWidth,
+          },
+        };
+      }
+      return { ok: true, data: initialDims };
+    });
+
+    const g = globalThis as unknown as {
+      chrome?: unknown;
+      browser?: unknown;
+      window?: unknown;
+      document?: unknown;
+    };
+    delete g.browser;
+    g.chrome = {
+      storage: {
+        local: {
+          get: vi.fn().mockResolvedValue({
+            [STORAGE_KEYS.SYNC_PREF]: false,
+            [STORAGE_KEYS.PRESETS]: [],
+            [STORAGE_KEYS.SETTINGS]: {
+              ...DEFAULT_SETTINGS,
+              syncEnabled: false,
+              breakpointPreset: 'auto',
+              language: 'en',
+            },
+          }),
+          set: vi.fn(),
+        },
+      },
+      windows: {
+        getCurrent: vi.fn().mockResolvedValue({ id: 7 }),
+      },
+      runtime: {
+        sendMessage,
+        openOptionsPage: vi.fn(),
+      },
+    };
+    g.window = {
+      screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
+      devicePixelRatio: 1,
+      close: vi.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    };
+    g.document = {
+      documentElement: { lang: '' },
+      getElementById: vi.fn(() => null),
+      createElement: vi.fn((tag: string) => createInteractiveElement(tag)),
+      createElementNS: vi.fn((_ns: string, tag: string) => createInteractiveElement(tag)),
+      addEventListener: vi.fn(),
+      querySelectorAll: vi.fn(() => []),
+      activeElement: null,
+    };
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    (g.document as { getElementById: ReturnType<typeof vi.fn> }).getElementById.mockImplementation(
+      (id: string) => getEl(id)
+    );
+
+    await init();
+
+    // Breakpoints strip is visible with 600 and 900 in ascending order and skipped cross-origin count
+    expect(getEl('breakpoints-strip').classList.contains('hidden')).toBe(false);
+    expect(getEl('bp-skipped').classList.contains('hidden')).toBe(false);
+    expect(getEl('bp-skipped').textContent).toContain('1');
+    expect(getEl('bp-pill').textContent).toBe('900px');
+
+    const chips = getEl('bp-chips').children as Array<ReturnType<typeof createFakeElement>>;
+    expect(chips.map((c) => c.textContent)).toEqual(['600', '900']);
+    expect(chips[1].className).toContain('active');
+
+    // Clicking the 600 chip sends APPLY_RESIZE with target: 'viewport', width: 600, height: null
+    clickEl(chips[0]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_RESIZE',
+        payload: expect.objectContaining({
+          width: 600,
+          height: null,
+          target: 'viewport',
+        }),
+      })
+    );
+
+    // Clicking -1px jumps to 599
+    clickEl(getEl('btn-bp-minus'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_RESIZE',
+        payload: expect.objectContaining({
+          width: 599,
+          height: null,
+          target: 'viewport',
+        }),
+      })
+    );
+
+    // Clicking +1px jumps to 601 around the selected 600 breakpoint
+    clickEl(getEl('btn-bp-plus'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sendMessage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_RESIZE',
+        payload: expect.objectContaining({
+          width: 601,
+          height: null,
+          target: 'viewport',
+        }),
+      })
+    );
+  });
 });

@@ -370,6 +370,7 @@ export async function getCurrentDimensions(
     canUndo,
     pageStatus,
     isRestrictedPage: pageStatus === 'restricted',
+    breakpoints: metrics?.breakpoints,
   };
 }
 
@@ -681,6 +682,7 @@ export async function applyResize(
     canUndo,
     pageStatus: finalPageStatus,
     isRestrictedPage: finalPageStatus === 'restricted',
+    breakpoints: latestMetrics?.breakpoints ?? metrics?.breakpoints,
   };
 }
 

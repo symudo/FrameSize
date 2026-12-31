@@ -1,9 +1,16 @@
+import { collectBreakpointsFromStyleSheets } from '../shared/breakpoints';
 import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
 import { loadAppData, STORAGE_KEYS } from '../shared/storage';
-import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
+import type {
+  PageBreakpoints,
+  Preset,
+  RuntimeMessage,
+  Settings,
+  ViewportMetrics,
+} from '../shared/types';
 
 // 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
@@ -23,11 +30,27 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
   let isReady = false;
+  let cachedBreakpoints: PageBreakpoints | null = null;
+
+  const getRootFontSize = (): number => {
+    try {
+      const fs = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
+      return Number.isFinite(fs) && fs > 0 ? fs : 16;
+    } catch {
+      return 16;
+    }
+  };
+
+  const scanPageBreakpoints = (): PageBreakpoints => {
+    cachedBreakpoints = collectBreakpointsFromStyleSheets(document.styleSheets, getRootFontSize());
+    return cachedBreakpoints;
+  };
 
   const getMetrics = (): ViewportMetrics => ({
     innerWidth: window.innerWidth,
     innerHeight: window.innerHeight,
     screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
+    breakpoints: scanPageBreakpoints(),
   });
 
   const ensureTooltipDom = (): HTMLDivElement => {
@@ -162,7 +185,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
 
     if (vpValEl) vpValEl.textContent = `${vpW} × ${vpH}`;
     if (bpEl) {
-      const bp = getBreakpointBadge(vpW, settings.breakpointPreset);
+      const detectedWidths =
+        settings.breakpointPreset === 'auto'
+          ? (cachedBreakpoints ?? scanPageBreakpoints()).widths
+          : undefined;
+      const bp = getBreakpointBadge(vpW, settings.breakpointPreset, detectedWidths);
       bpEl.textContent = bp ?? '';
       bpEl.style.display = bp ? 'inline-block' : 'none';
     }
