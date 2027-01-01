@@ -47,6 +47,7 @@ function createFakeElement(tag = 'div') {
     querySelectorAll: vi.fn(() => []),
     setAttribute: vi.fn(),
     getAttribute: vi.fn(() => null),
+    removeAttribute: vi.fn(),
     contains: vi.fn(() => false),
     scrollIntoView: vi.fn(),
     children,
