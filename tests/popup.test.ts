@@ -3,32 +3,336 @@ import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import { createTranslator } from '../src/shared/i18n';
 import { STORAGE_KEYS } from '../src/shared/storage';
 import type { CurrentDimensions, Preset } from '../src/shared/types';
-import { createFakeElement } from './helpers/fakeDom';
+
+type EventHandler = (ev: Record<string, unknown>) => void;
+
+interface FakeElement {
+  id: string;
+  tagName: string;
+  textContent: string;
+  title: string;
+  value: string;
+  placeholder: string;
+  disabled: boolean;
+  type: string;
+  className: string;
+  style: Record<string, string>;
+  dataset: Record<string, string>;
+  parentElement: FakeElement | null;
+  children: FakeElement[];
+  classList: {
+    add: (...c: string[]) => void;
+    remove: (...c: string[]) => void;
+    toggle: (c: string, force?: boolean) => void;
+    contains: (c: string) => boolean;
+  };
+  addEventListener: ReturnType<typeof vi.fn>;
+  appendChild: ReturnType<typeof vi.fn>;
+  append: ReturnType<typeof vi.fn>;
+  replaceChildren: ReturnType<typeof vi.fn>;
+  querySelector: ReturnType<typeof vi.fn>;
+  querySelectorAll: ReturnType<typeof vi.fn>;
+  setAttribute: ReturnType<typeof vi.fn>;
+  getAttribute: ReturnType<typeof vi.fn>;
+  contains: (target: unknown) => boolean;
+  closest: (selector: string) => FakeElement | null;
+  focus: ReturnType<typeof vi.fn>;
+  scrollIntoView: ReturnType<typeof vi.fn>;
+  click: () => void;
+}
+
+class FakeButtonElement {}
+
+function matchesSimple(el: FakeElement, token: string): boolean {
+  if (token.startsWith('#')) return el.id === token.slice(1);
+  if (token.startsWith('.')) return el.classList.contains(token.slice(1));
+  return el.tagName === token.toUpperCase();
+}
+
+function matchesSelector(el: FakeElement, selector: string): boolean {
+  const tokens = selector.trim().split(/\s+/);
+  if (!matchesSimple(el, tokens[tokens.length - 1])) return false;
+  if (tokens.length === 1) return true;
+  let cur = el.parentElement;
+  for (let i = tokens.length - 2; i >= 0; i--) {
+    while (cur && !matchesSimple(cur, tokens[i])) cur = cur.parentElement;
+    if (!cur) return false;
+    cur = cur.parentElement;
+  }
+  return true;
+}
+
+function queryTree(root: FakeElement, selector: string): FakeElement[] {
+  const out: FakeElement[] = [];
+  const walk = (node: FakeElement) => {
+    for (const child of node.children) {
+      if (matchesSelector(child, selector)) out.push(child);
+      walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+function createFakeElement(
+  tag = 'div',
+  docRef: { activeElement: FakeElement | null } | null = null
+): FakeElement {
+  const classes = new Set<string>();
+  const attrs = new Map<string, string>();
+  const listeners = new Map<string, EventHandler[]>();
+  const children: FakeElement[] = [];
+  let text = '';
+
+  const attach = (node: FakeElement) => {
+    node.parentElement = el;
+    children.push(node);
+  };
+  const detachAll = () => {
+    for (const child of children) child.parentElement = null;
+    children.length = 0;
+  };
+
+  const el: FakeElement = {
+    id: '',
+    tagName: tag.toUpperCase(),
+    title: '',
+    value: '',
+    placeholder: '',
+    disabled: false,
+    type: '',
+    style: {},
+    dataset: {},
+    parentElement: null,
+    children,
+    get className() {
+      return Array.from(classes).join(' ');
+    },
+    set className(val: string) {
+      classes.clear();
+      for (const part of val.split(/\s+/)) {
+        if (part) classes.add(part);
+      }
+    },
+    get textContent() {
+      return text;
+    },
+    set textContent(val: string) {
+      text = val;
+      if (val === '') detachAll();
+    },
+    classList: {
+      add: (...c: string[]) => c.forEach((x) => x && classes.add(x)),
+      remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
+      toggle: (c: string, force?: boolean) => {
+        if (force === undefined) {
+          if (classes.has(c)) classes.delete(c);
+          else classes.add(c);
+        } else if (force) {
+          classes.add(c);
+        } else {
+          classes.delete(c);
+        }
+      },
+      contains: (c: string) => classes.has(c),
+    },
+    addEventListener: vi.fn((type: string, handler: EventHandler) => {
+      const list = listeners.get(type) ?? [];
+      list.push(handler);
+      listeners.set(type, list);
+    }),
+    appendChild: vi.fn((child: FakeElement) => {
+      attach(child);
+      return child;
+    }),
+    append: vi.fn((...nodes: FakeElement[]) => nodes.forEach(attach)),
+    replaceChildren: vi.fn((...nodes: FakeElement[]) => {
+      detachAll();
+      nodes.forEach(attach);
+    }),
+    querySelector: vi.fn((sel: string) => queryTree(el, sel)[0] ?? null),
+    querySelectorAll: vi.fn((sel: string) => queryTree(el, sel)),
+    setAttribute: vi.fn((k: string, v: string) => attrs.set(k, String(v))),
+    getAttribute: vi.fn((k: string) => attrs.get(k) ?? null),
+    contains: (target: unknown) => {
+      let cur = target as FakeElement | null;
+      while (cur) {
+        if (cur === el) return true;
+        cur = cur.parentElement ?? null;
+      }
+      return false;
+    },
+    closest: (sel: string) => {
+      let cur: FakeElement | null = el;
+      while (cur) {
+        if (matchesSelector(cur, sel)) return cur;
+        cur = cur.parentElement;
+      }
+      return null;
+    },
+    focus: vi.fn(() => {
+      if (docRef) docRef.activeElement = el;
+    }),
+    scrollIntoView: vi.fn(),
+    click: () => {
+      for (const h of listeners.get('click') ?? []) h({ preventDefault: vi.fn() });
+    },
+  };
+
+  if (tag.toLowerCase() === 'button') {
+    Object.setPrototypeOf(el, FakeButtonElement.prototype);
+  }
+  return el;
+}
+
+const origHTMLButtonElement = (globalThis as { HTMLButtonElement?: unknown }).HTMLButtonElement;
+
+function cleanupPopupGlobals() {
+  const g = globalThis as Record<string, unknown>;
+  delete g.chrome;
+  delete g.browser;
+  delete g.window;
+  delete g.document;
+  if (origHTMLButtonElement === undefined) delete g.HTMLButtonElement;
+  else g.HTMLButtonElement = origHTMLButtonElement;
+}
+
+const DEFAULT_DIMS: CurrentDimensions = {
+  windowId: 7,
+  windowWidth: 1456,
+  windowHeight: 988,
+  viewportWidth: 1440,
+  viewportHeight: 900,
+  zoom: 1,
+  canUndo: true,
+  pageStatus: 'ready',
+  isRestrictedPage: false,
+  screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, systemDpr: 1 },
+};
+
+const DEFAULT_PRESETS: Preset[] = [
+  { id: 'p1', title: 'Mobile', width: 390, height: 844, target: 'viewport', icon: 'mobile', alignment: 'center' },
+  { id: 'p2', title: 'Laptop', width: 1440, height: 900, target: 'viewport', icon: 'laptop', alignment: 'center' },
+  { id: 'p3', title: 'Desktop', width: 1920, height: 1080, target: 'window', icon: 'desktop', alignment: 'center' },
+];
+
+function createPopupEnv(opts: {
+  presets?: Preset[];
+  settings?: typeof DEFAULT_SETTINGS;
+  localGet?: ReturnType<typeof vi.fn>;
+} = {}) {
+  const presets = opts.presets ?? DEFAULT_PRESETS;
+  const settings = { ...DEFAULT_SETTINGS, syncEnabled: false, ...(opts.settings ?? {}) };
+  const elements = new Map<string, FakeElement>();
+  const docListeners = new Map<string, EventHandler[]>();
+
+  const doc = {
+    documentElement: { lang: '' },
+    activeElement: null as FakeElement | null,
+    // Return null during module import so auto-init does not fire before explicit init()
+    getElementById: vi.fn((_id: string): FakeElement | null => null),
+    createElement: vi.fn((tag: string) => createFakeElement(tag, doc)),
+    createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag, doc)),
+    addEventListener: vi.fn((type: string, handler: EventHandler) => {
+      const list = docListeners.get(type) ?? [];
+      list.push(handler);
+      docListeners.set(type, list);
+    }),
+    querySelectorAll: vi.fn((selector: string) => queryTree(root, selector)),
+  };
+
+  const root = createFakeElement('body', doc);
+
+  const getEl = (id: string) => {
+    if (!elements.has(id)) {
+      const tag =
+        id === 'input-width' || id === 'input-height'
+          ? 'input'
+          : id.startsWith('btn-') || id === 'zoom-pill'
+            ? 'button'
+            : id === 'preset-list'
+              ? 'ul'
+              : id === 'custom-form'
+                ? 'form'
+                : 'div';
+      const el = createFakeElement(tag, doc);
+      el.id = id;
+      root.appendChild(el);
+      elements.set(id, el);
+    }
+    return elements.get(id)!;
+  };
+
+  // Attach segmented target buttons inside the DOM tree (under custom-form)
+  const segViewportBtn = createFakeElement('button', doc);
+  segViewportBtn.className = 'seg-btn active';
+  segViewportBtn.dataset.target = 'viewport';
+
+  const segWindowBtn = createFakeElement('button', doc);
+  segWindowBtn.className = 'seg-btn';
+  segWindowBtn.dataset.target = 'window';
+
+  getEl('custom-form').append(segViewportBtn, segWindowBtn);
+
+  const localGet =
+    opts.localGet ??
+    vi.fn().mockResolvedValue({
+      [STORAGE_KEYS.SYNC_PREF]: settings.syncEnabled,
+      [STORAGE_KEYS.PRESETS]: presets,
+      [STORAGE_KEYS.SETTINGS]: settings,
+    });
+  const windowsGetCurrent = vi.fn().mockResolvedValue({ id: DEFAULT_DIMS.windowId });
+  const sendMessage = vi.fn().mockResolvedValue({ ok: true, data: DEFAULT_DIMS });
+
+  const g = globalThis as Record<string, unknown>;
+  delete g.browser;
+  g.HTMLButtonElement = FakeButtonElement;
+  g.chrome = {
+    storage: { local: { get: localGet, set: vi.fn() } },
+    windows: { getCurrent: windowsGetCurrent },
+    runtime: { sendMessage, openOptionsPage: vi.fn() },
+  };
+  g.window = {
+    screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
+    devicePixelRatio: 1,
+    close: vi.fn(),
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+  };
+  g.document = doc;
+
+  const wireDocument = () => {
+    doc.getElementById.mockImplementation((id: string) => getEl(id));
+  };
+
+  const dispatchKeydown = (key: string) => {
+    const preventDefault = vi.fn();
+    for (const h of docListeners.get('keydown') ?? []) {
+      h({ key, shiftKey: false, preventDefault });
+    }
+    return { preventDefault };
+  };
+
+  return {
+    doc,
+    root,
+    presets,
+    getEl,
+    segViewportBtn,
+    segWindowBtn,
+    wireDocument,
+    dispatchKeydown,
+    spies: { localGet, windowsGetCurrent, sendMessage },
+  };
+}
 
 describe('popup startup parallelization', () => {
   afterEach(() => {
     vi.resetModules();
-    const g = globalThis as unknown as {
-      chrome?: unknown;
-      browser?: unknown;
-      window?: unknown;
-      document?: unknown;
-    };
-    delete g.chrome;
-    delete g.browser;
-    delete g.window;
-    delete g.document;
+    cleanupPopupGlobals();
   });
 
   it('dispatches GET_CURRENT_DIMENSIONS without waiting for loadAppData to resolve', async () => {
-    const elements = new Map<string, ReturnType<typeof createFakeElement>>();
-    const getEl = (id: string) => {
-      if (!elements.has(id)) {
-        elements.set(id, createFakeElement());
-      }
-      return elements.get(id)!;
-    };
-
     let resolveStorage!: (val: Record<string, unknown>) => void;
     const localGet = vi.fn().mockImplementation(
       () =>
@@ -37,72 +341,10 @@ describe('popup startup parallelization', () => {
         })
     );
 
-    const dims: CurrentDimensions = {
-      windowId: 7,
-      windowWidth: 1456,
-      windowHeight: 988,
-      viewportWidth: 1440,
-      viewportHeight: 900,
-      zoom: 1,
-      canUndo: true,
-      pageStatus: 'ready',
-      isRestrictedPage: false,
-      screen: {
-        availLeft: 0,
-        availTop: 0,
-        availWidth: 1920,
-        availHeight: 1040,
-        systemDpr: 1,
-      },
-    };
-
-    const windowsGetCurrent = vi.fn().mockResolvedValue({ id: 7 });
-    const sendMessage = vi.fn().mockResolvedValue({ ok: true, data: dims });
-
-    const g = globalThis as unknown as {
-      chrome?: unknown;
-      browser?: unknown;
-      window?: unknown;
-      document?: unknown;
-    };
-    delete g.browser;
-    g.chrome = {
-      storage: {
-        local: { get: localGet, set: vi.fn() },
-      },
-      windows: {
-        getCurrent: windowsGetCurrent,
-      },
-      runtime: {
-        sendMessage,
-        openOptionsPage: vi.fn(),
-      },
-    };
-    g.window = {
-      screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
-      devicePixelRatio: 1,
-      close: vi.fn(),
-      setTimeout: globalThis.setTimeout.bind(globalThis),
-      clearTimeout: globalThis.clearTimeout.bind(globalThis),
-    };
-    g.document = {
-      documentElement: { lang: '' },
-      // Return null during module import so auto-init does not fire before we call init() explicitly
-      getElementById: vi.fn(() => null),
-      createElement: vi.fn((tag: string) => createFakeElement(tag)),
-      createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag)),
-      addEventListener: vi.fn(),
-      querySelectorAll: vi.fn(() => []),
-      activeElement: null,
-    };
-
+    const env = createPopupEnv({ localGet });
     vi.resetModules();
     const { init } = await import('../src/popup/index');
-
-    // Now wire up getElementById for the explicit init() invocation
-    (g.document as { getElementById: ReturnType<typeof vi.fn> }).getElementById.mockImplementation(
-      (id: string) => getEl(id)
-    );
+    env.wireDocument();
 
     const initPromise = init();
 
@@ -110,17 +352,16 @@ describe('popup startup parallelization', () => {
     await Promise.resolve();
     await Promise.resolve();
 
-    expect(localGet).toHaveBeenCalledTimes(1);
-    expect(windowsGetCurrent).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage).toHaveBeenCalledWith(
+    expect(env.spies.localGet).toHaveBeenCalledTimes(1);
+    expect(env.spies.windowsGetCurrent).toHaveBeenCalledTimes(1);
+    expect(env.spies.sendMessage).toHaveBeenCalledTimes(1);
+    expect(env.spies.sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'GET_CURRENT_DIMENSIONS',
         windowId: 7,
       })
     );
 
-    // Now resolve storage and await init completion
     resolveStorage({
       [STORAGE_KEYS.SYNC_PREF]: false,
       [STORAGE_KEYS.PRESETS]: [
@@ -131,9 +372,9 @@ describe('popup startup parallelization', () => {
 
     await initPromise;
 
-    expect(getEl('val-viewport').textContent).toBe('1440 × 900');
-    expect(getEl('val-window').textContent).toBe('1456 × 988');
-    expect(getEl('btn-undo').disabled).toBe(false);
+    expect(env.getEl('val-viewport').textContent).toBe('1440 × 900');
+    expect(env.getEl('val-window').textContent).toBe('1456 × 988');
+    expect(env.getEl('btn-undo').disabled).toBe(false);
   });
 
   it('saveNewPreset merges against latest storage and rolls back with localized toast on local.set rejection', async () => {
@@ -231,7 +472,7 @@ describe('popup startup parallelization', () => {
       alignment: 'center',
     });
 
-    await getEl('btn-capture').dispatchEvent('click');
+    await triggerClick(getEl('btn-capture'));
     expect(storedPresets).toHaveLength(3);
     expect(storedPresets.map((p) => p.id)).toContain('settings-added');
     expect(getEl('preset-list').children).toHaveLength(3);
@@ -240,7 +481,7 @@ describe('popup startup parallelization', () => {
     failLocalSet = true;
     getEl('input-width').value = '800';
     getEl('input-height').value = '600';
-    await getEl('btn-save-custom').dispatchEvent('click');
+    await triggerClick(getEl('btn-save-custom'));
 
     const t = createTranslator('en');
     expect(getEl('preset-list').children).toHaveLength(3);
@@ -485,7 +726,166 @@ describe('popup startup parallelization', () => {
   });
 });
 
-type FakeElement = ReturnType<typeof createFakeElement>;
+describe('popup semantic buttons, aria-pressed sync, and keyboard focus', () => {
+  afterEach(() => {
+    vi.resetModules();
+    cleanupPopupGlobals();
+  });
+
+  it('renderPresets creates native preset-apply-btn and popout-btn buttons with aria-label values', async () => {
+    const env = createPopupEnv();
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    const list = env.getEl('preset-list');
+    const applyBtns = env.doc.querySelectorAll('#preset-list .preset-apply-btn');
+    const popoutBtns = list.querySelectorAll('.popout-btn') as FakeElement[];
+
+    expect(applyBtns).toHaveLength(3);
+    expect(popoutBtns).toHaveLength(3);
+
+    for (let i = 0; i < env.presets.length; i++) {
+      const preset = env.presets[i];
+      expect(applyBtns[i]).toBeInstanceOf(HTMLButtonElement);
+      expect(applyBtns[i].tagName).toBe('BUTTON');
+      expect(applyBtns[i].type).toBe('button');
+      expect(applyBtns[i].dataset.presetId).toBe(preset.id);
+      expect(applyBtns[i].dataset.action).toBe('apply');
+
+      expect(popoutBtns[i]).toBeInstanceOf(HTMLButtonElement);
+      expect(popoutBtns[i].tagName).toBe('BUTTON');
+      expect(popoutBtns[i].type).toBe('button');
+      expect(popoutBtns[i].dataset.presetId).toBe(preset.id);
+      expect(popoutBtns[i].dataset.action).toBe('popout');
+      const ariaLabel = popoutBtns[i].getAttribute('aria-label') as string | null;
+      expect(ariaLabel).toBeTruthy();
+      expect(ariaLabel).toContain(preset.title);
+      expect(popoutBtns[i].title).toBe(ariaLabel);
+    }
+  });
+
+  it('ArrowDown and ArrowUp wrap focus across preset items (including from .popout-btn) and ignore form controls', async () => {
+    const env = createPopupEnv();
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    const applyBtns = env.doc.querySelectorAll('#preset-list .preset-apply-btn');
+    const popoutBtns = env.getEl('preset-list').querySelectorAll('.popout-btn') as FakeElement[];
+
+    // ArrowDown from unfocused focuses first preset and scrolls item into view
+    let res = env.dispatchKeydown('ArrowDown');
+    expect(res.preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.doc.activeElement).toBe(applyBtns[0]);
+    expect(applyBtns[0].closest('.preset-item')?.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+
+    // Wrap forward across all presets
+    env.dispatchKeydown('ArrowDown');
+    expect(env.doc.activeElement).toBe(applyBtns[1]);
+    env.dispatchKeydown('ArrowDown');
+    expect(env.doc.activeElement).toBe(applyBtns[2]);
+    env.dispatchKeydown('ArrowDown');
+    expect(env.doc.activeElement).toBe(applyBtns[0]);
+
+    // Wrap backward
+    res = env.dispatchKeydown('ArrowUp');
+    expect(res.preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.doc.activeElement).toBe(applyBtns[2]);
+
+    // Navigating from .popout-btn resolves the enclosing .preset-item and moves to adjacent preset's apply button
+    popoutBtns[1].focus();
+    res = env.dispatchKeydown('ArrowDown');
+    expect(res.preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.doc.activeElement).toBe(applyBtns[2]);
+
+    popoutBtns[0].focus();
+    res = env.dispatchKeydown('ArrowUp');
+    expect(res.preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.doc.activeElement).toBe(applyBtns[2]);
+
+    // Ignore ArrowDown / ArrowUp when INPUT, TEXTAREA, or SELECT is focused
+    const formControls = [
+      env.getEl('input-width'),
+      env.doc.createElement('textarea'),
+      env.doc.createElement('select'),
+    ];
+    for (const control of formControls) {
+      control.focus();
+      expect(env.dispatchKeydown('ArrowDown').preventDefault).not.toHaveBeenCalled();
+      expect(env.doc.activeElement).toBe(control);
+      expect(env.dispatchKeydown('ArrowUp').preventDefault).not.toHaveBeenCalled();
+      expect(env.doc.activeElement).toBe(control);
+    }
+  });
+
+  it('handles empty preset list gracefully on render and ArrowDown/ArrowUp keystrokes', async () => {
+    const env = createPopupEnv({ presets: [] });
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    const list = env.getEl('preset-list');
+    expect(list.querySelectorAll('.empty-state')).toHaveLength(1);
+    expect(env.doc.querySelectorAll('#preset-list .preset-apply-btn')).toHaveLength(0);
+
+    expect(env.dispatchKeydown('ArrowDown').preventDefault).not.toHaveBeenCalled();
+    expect(env.dispatchKeydown('ArrowUp').preventDefault).not.toHaveBeenCalled();
+    expect(env.doc.activeElement).toBeNull();
+  });
+
+  it('re-rendering presets restores focus to matching presetId/action and clicking .seg-btn syncs aria-pressed', async () => {
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, syncEnabled: false, closePopupOnResize: false },
+    });
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    // Initial aria-pressed synced via DOM tree querySelectorAll('.seg-btn')
+    expect(env.segViewportBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(env.segViewportBtn.classList.contains('active')).toBe(true);
+    expect(env.segWindowBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(env.segWindowBtn.classList.contains('active')).toBe(false);
+
+    // Focus 2nd preset's popout button, then click Window .seg-btn to trigger re-render
+    const list = env.getEl('preset-list');
+    const popoutBefore = list.querySelectorAll('.popout-btn') as FakeElement[];
+    popoutBefore[1].focus();
+
+    env.segWindowBtn.click();
+
+    expect(env.segWindowBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(env.segWindowBtn.classList.contains('active')).toBe(true);
+    expect(env.segViewportBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(env.segViewportBtn.classList.contains('active')).toBe(false);
+
+    const popoutAfter = list.querySelectorAll('.popout-btn') as FakeElement[];
+    expect(popoutAfter[1]).not.toBe(popoutBefore[1]);
+    expect(env.doc.activeElement).toBe(popoutAfter[1]);
+    expect(popoutAfter[1].dataset).toEqual({ presetId: 'p2', action: 'popout' });
+    expect(popoutAfter[1].focus).toHaveBeenCalledWith({ preventScroll: true });
+
+    // Focus 3rd preset's apply button, then click Viewport .seg-btn to trigger re-render
+    const applyBefore = env.doc.querySelectorAll('#preset-list .preset-apply-btn');
+    applyBefore[2].focus();
+
+    env.segViewportBtn.click();
+
+    expect(env.segViewportBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(env.segWindowBtn.getAttribute('aria-pressed')).toBe('false');
+
+    const applyAfter = env.doc.querySelectorAll('#preset-list .preset-apply-btn');
+    expect(applyAfter[2]).not.toBe(applyBefore[2]);
+    expect(env.doc.activeElement).toBe(applyAfter[2]);
+    expect(applyAfter[2].dataset).toEqual({ presetId: 'p3', action: 'apply' });
+    expect(applyAfter[2].focus).toHaveBeenCalledWith({ preventScroll: true });
+  });
+});
 
 async function triggerClick(el: FakeElement): Promise<void> {
   const clickCall = el.addEventListener.mock.calls.find(([event]) => event === 'click');
