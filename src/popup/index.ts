@@ -31,8 +31,15 @@ let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
+let alertReannounceTimer: number | null = null;
+let lastAlertAnnouncement = '';
+let bannerTextEl: HTMLSpanElement | null = null;
+let bannerActionBtn: HTMLButtonElement | null = null;
+let bannerActionHandler: (() => void) | null = null;
 let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let t: (key: I18nKey) => string = createTranslator('auto');
+
+const ALERT_REANNOUNCE_DELAY_MS = 100;
 
 const showToast = createToastController('toast', 1800);
 
@@ -85,6 +92,50 @@ function isPresetMatchingCurrent(p: Preset): boolean {
   return wMatch && hMatch;
 }
 
+function syncBannerLiveRegions(
+  kind: 'hidden' | 'restricted' | 'needs-reload' | 'error',
+  announcement: string
+): void {
+  if (alertReannounceTimer !== null) {
+    window.clearTimeout(alertReannounceTimer);
+    alertReannounceTimer = null;
+  }
+
+  const statusLive = document.getElementById('banner-status-live');
+  const alertLive = document.getElementById('banner-alert-live');
+
+  if (kind === 'hidden') {
+    lastAlertAnnouncement = '';
+    if (statusLive) statusLive.textContent = '';
+    if (alertLive) alertLive.textContent = '';
+    return;
+  }
+
+  if (kind === 'error') {
+    if (statusLive) statusLive.textContent = '';
+    if (!alertLive) {
+      lastAlertAnnouncement = '';
+      return;
+    }
+    if (alertLive.textContent === announcement || lastAlertAnnouncement === announcement) {
+      lastAlertAnnouncement = announcement;
+      alertLive.textContent = '';
+      alertReannounceTimer = window.setTimeout(() => {
+        alertReannounceTimer = null;
+        alertLive.textContent = announcement;
+      }, ALERT_REANNOUNCE_DELAY_MS);
+    } else {
+      lastAlertAnnouncement = announcement;
+      alertLive.textContent = announcement;
+    }
+    return;
+  }
+
+  lastAlertAnnouncement = '';
+  if (alertLive) alertLive.textContent = '';
+  if (statusLive) statusLive.textContent = announcement;
+}
+
 function renderStatusBanner(
   kind: 'hidden' | 'restricted' | 'needs-reload' | 'error',
   message = '',
@@ -94,8 +145,10 @@ function renderStatusBanner(
   banner.classList.remove('needs-reload', 'error');
 
   if (kind === 'hidden') {
+    bannerActionHandler = null;
     banner.replaceChildren();
     banner.classList.add('hidden');
+    syncBannerLiveRegions('hidden', '');
     return;
   }
 
@@ -105,23 +158,47 @@ function renderStatusBanner(
     banner.classList.add('error');
   }
 
-  const textEl = document.createElement('span');
-  textEl.className = 'banner-text';
-  textEl.textContent = message;
+  if (!bannerTextEl) {
+    bannerTextEl = document.createElement('span');
+    bannerTextEl.className = 'banner-text';
+    bannerTextEl.setAttribute('aria-hidden', 'true');
+  }
+  bannerTextEl.textContent = message;
 
   if (action) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'banner-action-btn';
-    btn.textContent = action.label;
-    btn.disabled = Boolean(action.disabled);
-    btn.addEventListener('click', action.onClick);
-    banner.replaceChildren(textEl, btn);
+    if (!bannerActionBtn) {
+      bannerActionBtn = document.createElement('button');
+      bannerActionBtn.type = 'button';
+      bannerActionBtn.className = 'banner-action-btn';
+      bannerActionBtn.addEventListener('click', () => {
+        if (bannerActionBtn?.getAttribute('aria-disabled') === 'true') return;
+        bannerActionHandler?.();
+      });
+    }
+    bannerActionBtn.textContent = action.label;
+    if (action.disabled) {
+      bannerActionBtn.setAttribute('aria-disabled', 'true');
+    } else if (bannerActionBtn.getAttribute('aria-disabled') !== null) {
+      bannerActionBtn.removeAttribute('aria-disabled');
+    }
+    bannerActionHandler = action.onClick;
+
+    if (
+      banner.children.length !== 2 ||
+      banner.children[0] !== bannerTextEl ||
+      banner.children[1] !== bannerActionBtn
+    ) {
+      banner.replaceChildren(bannerTextEl, bannerActionBtn);
+    }
   } else {
-    banner.replaceChildren(textEl);
+    bannerActionHandler = null;
+    if (banner.children.length !== 1 || banner.children[0] !== bannerTextEl) {
+      banner.replaceChildren(bannerTextEl);
+    }
   }
 
   banner.classList.remove('hidden');
+  syncBannerLiveRegions(kind, message);
 }
 
 async function reloadCurrentTab(): Promise<void> {

@@ -327,11 +327,12 @@ html, body {
   transition: background 130ms ease, opacity 130ms ease;
 }
 
-.banner-action-btn:hover:not(:disabled) {
+.banner-action-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(127, 127, 127, 0.14);
 }
 
-.banner-action-btn:disabled {
+.banner-action-btn:disabled,
+.banner-action-btn[aria-disabled="true"] {
   opacity: 0.6;
   cursor: wait;
 }
@@ -777,18 +778,6 @@ html, body {
     --border-strong: #94a3b8;
     --text-muted: #cbd5e1;
   }
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 @media (forced-colors: active) {

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FrameSize</title>
+  <link rel="stylesheet" href="../shared/a11y.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -43,6 +44,8 @@
         <div class="screen-meta hidden" id="screen-meta"></div>
       </section>
 
+      <div class="sr-only" id="banner-status-live" role="status" aria-live="polite" aria-atomic="true"></div>
+      <div class="sr-only" id="banner-alert-live" role="alert" aria-live="assertive" aria-atomic="true"></div>
       <div class="restricted-banner hidden" id="restricted-banner"></div>
 
       <section class="presets-section">
