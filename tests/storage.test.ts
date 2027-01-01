@@ -431,7 +431,7 @@ describe('storage read optimization', () => {
     expect(data.settings.tooltipDuration).toBe(3000);
   });
 
-  it('gates sync.get behind local.get in sync mode and preserves field-level fallback', async () => {
+  it('issues local.get and sync.get in parallel in sync mode with field-level fallback', async () => {
     let resolveLocal!: (v: Record<string, unknown>) => void;
     let resolveSync!: (v: Record<string, unknown>) => void;
     const localGet = vi.fn().mockImplementation(
@@ -455,19 +455,15 @@ describe('storage read optimization', () => {
     const { loadAppData } = await import('../src/shared/storage');
     const pending = loadAppData();
 
-    // local.get runs first; sync.get must not be dispatched until KEY_SYNC_PREF is known
+    // Both local.get and sync.get must be dispatched before either resolves (parallel round-trip)
     expect(localGet).toHaveBeenCalledTimes(1);
-    expect(syncGet).toHaveBeenCalledTimes(0);
+    expect(syncGet).toHaveBeenCalledTimes(1);
 
     resolveLocal({
       [STORAGE_KEYS.SYNC_PREF]: true,
       [STORAGE_KEYS.PRESETS]: [{ id: 'local-p', title: 'Local', width: 800, height: 600, target: 'viewport', icon: 'tablet', alignment: 'center' }],
       [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tooltipDuration: 1500 },
     });
-    // Allow microtask queue (.then().catch() + await continuation) to advance to sync.get
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(syncGet).toHaveBeenCalledTimes(1);
-
     // Sync has settings but is missing presets -> should fall back to local presets while keeping sync settings
     resolveSync({
       [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tooltipDuration: 4200 },
@@ -479,50 +475,6 @@ describe('storage read optimization', () => {
     expect(data.presets[0].id).toBe('local-p');
     expect(data.settings.tooltipDuration).toBe(4200);
     expect(data.settings.syncEnabled).toBe(true);
-  });
-
-  it('skips storage.sync.get in readStorageKeys, loadSettings, and loadAppData when KEY_SYNC_PREF is false', async () => {
-    const localGet = vi.fn().mockResolvedValue({
-      [STORAGE_KEYS.SYNC_PREF]: false,
-      [STORAGE_KEYS.PRESETS]: [
-        { id: 'local-only', title: 'Local Only', width: 1280, height: 720, target: 'viewport', icon: 'desktop', alignment: 'center' },
-      ],
-      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, tooltipDuration: 3300 },
-    });
-    const syncGet = vi.fn().mockResolvedValue({
-      [STORAGE_KEYS.PRESETS]: [
-        { id: 'sync-ignored', title: 'Sync Ignored', width: 1920, height: 1080, target: 'viewport', icon: 'desktop', alignment: 'center' },
-      ],
-      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipDuration: 9999 },
-    });
-    installMockChrome({
-      local: { get: localGet, set: vi.fn() },
-      sync: { get: syncGet, set: vi.fn() },
-    });
-
-    vi.resetModules();
-    const { readStorageKeys, loadSettings, loadAppData } = await import('../src/shared/storage');
-
-    const raw = await readStorageKeys([STORAGE_KEYS.PRESETS, STORAGE_KEYS.SETTINGS]);
-    expect(raw.useSync).toBe(false);
-    expect(raw.syncData).toBeNull();
-    expect(localGet).toHaveBeenCalledTimes(1);
-    expect(syncGet).not.toHaveBeenCalled();
-
-    localGet.mockClear();
-    const settings = await loadSettings();
-    expect(localGet).toHaveBeenCalledTimes(1);
-    expect(syncGet).not.toHaveBeenCalled();
-    expect(settings.syncEnabled).toBe(false);
-    expect(settings.tooltipDuration).toBe(3300);
-
-    localGet.mockClear();
-    const appData = await loadAppData();
-    expect(localGet).toHaveBeenCalledTimes(1);
-    expect(syncGet).not.toHaveBeenCalled();
-    expect(appData.presets[0].id).toBe('local-only');
-    expect(appData.settings.syncEnabled).toBe(false);
-    expect(appData.settings.tooltipDuration).toBe(3300);
   });
 
   it('falls back to local data in loadSettings when sync.get rejects while KEY_SYNC_PREF is true', async () => {

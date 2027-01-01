@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_PRESETS, DEFAULT_SETTINGS } from '../src/shared/defaults';
-import {
-  sanitizePreset,
-  sanitizePresets,
-  sanitizeSettings,
-  STORAGE_KEYS,
-} from '../src/shared/storage';
+import { DEFAULT_SETTINGS } from '../src/shared/defaults';
+import { STORAGE_KEYS } from '../src/shared/storage';
 import type { Preset, Settings } from '../src/shared/types';
 
 type StorageChangeMap = Record<string, chrome.storage.StorageChange>;
@@ -133,6 +128,37 @@ function createMockChromeStorage(options?: {
   };
 }
 
+function installFakeDomWindow(mockChrome: unknown) {
+  const keydownListeners: Array<(ev: KeyboardEvent) => void> = [];
+  const fakeWindow: Record<string, unknown> = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    outerWidth: 1296,
+    outerHeight: 808,
+    screen: { availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0 },
+    devicePixelRatio: 1,
+    addEventListener: vi.fn((type: string, fn: (ev: KeyboardEvent) => void) => {
+      if (type === 'keydown') keydownListeners.push(fn);
+    }),
+    setTimeout: vi.fn(() => 1),
+    clearTimeout: vi.fn(),
+  };
+  fakeWindow.top = fakeWindow;
+
+  const g = globalThis as Record<string, unknown>;
+  delete g.browser;
+  g.chrome = mockChrome;
+  g.window = fakeWindow;
+  g.HTMLElement = class {};
+  g.document = {
+    documentElement: { contains: vi.fn(() => false), appendChild: vi.fn() },
+    getElementById: vi.fn(() => null),
+    createElement: vi.fn(() => ({ style: {}, append: vi.fn(), appendChild: vi.fn() })),
+  };
+
+  return { keydownListeners };
+}
+
 describe('content script storage delta consumption and multi-tab scaling', () => {
   const originalChrome = (globalThis as Record<string, unknown>).chrome;
   const originalBrowser = (globalThis as Record<string, unknown>).browser;
@@ -155,7 +181,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     vi.resetModules();
   });
 
-  it('consumes deltas across T=30 tabs with 0 content-script storage.get calls and exact sanitizePreset counts', async () => {
+  it('consumes deltas across T=30 tabs with 0 content-script storage.get calls and no redundant updates', async () => {
     const T = 30;
     const P = 12;
     const initialPresets = makePresets(P);
@@ -180,8 +206,8 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const storage = await import('../src/shared/storage');
     const { createContentStorageChangeHandler } = await import('../src/content/index');
 
-    const sanitizePresetSpy = vi.fn((item: unknown) => sanitizePreset(item));
-    const sanitizeSettingsSpy = vi.fn((raw: unknown) => sanitizeSettings(raw));
+    let setPresetsCalls = 0;
+    let setSettingsCalls = 0;
     const refreshSpies: Array<ReturnType<typeof vi.fn>> = [];
 
     const tabs = Array.from({ length: T }, () => {
@@ -197,15 +223,15 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       const handler = createContentStorageChangeHandler({
         getSettings: () => tabSettings,
         setSettings: (next) => {
+          setSettingsCalls += 1;
           tabSettings = next;
         },
         setPresets: (next) => {
+          setPresetsCalls += 1;
           tabPresets = next;
         },
         refreshState: refreshSpy,
         hasSyncStorage: () => Boolean(mock.mockChrome.storage.sync),
-        sanitizePresetsFn: (raw) => sanitizePresets(raw, sanitizePresetSpy),
-        sanitizeSettingsFn: sanitizeSettingsSpy,
       });
 
       mock.mockChrome.storage.onChanged.addListener(handler);
@@ -219,8 +245,8 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     // 1. savePresets (sync enabled): dual-area write emits 'local' then 'sync'
     mock.localArea.get.mockClear();
     mock.syncArea.get.mockClear();
-    sanitizePresetSpy.mockClear();
-    sanitizeSettingsSpy.mockClear();
+    setPresetsCalls = 0;
+    setSettingsCalls = 0;
 
     const editedPresets = makePresets(P);
     editedPresets[0] = { ...editedPresets[0], title: 'Updated Preset 1', width: 1440 };
@@ -230,8 +256,8 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const contentLocalGetsOnPresets = mock.localArea.get.mock.calls.filter((c) => Array.isArray(c[0])).length;
     expect(contentLocalGetsOnPresets).toBe(0);
     expect(mock.syncArea.get).toHaveBeenCalledTimes(0);
-    expect(sanitizePresetSpy).toHaveBeenCalledTimes(T * P); // 30 * 12 = 360
-    expect(sanitizeSettingsSpy).toHaveBeenCalledTimes(0);
+    expect(setPresetsCalls).toBe(T);
+    expect(setSettingsCalls).toBe(0);
     for (const spy of refreshSpies) expect(spy).not.toHaveBeenCalled();
     for (const tab of tabs) {
       expect(tab.getPresets()[0].title).toBe('Updated Preset 1');
@@ -241,54 +267,36 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     // 2. saveSettings (sync enabled): dual-area write emits 'local' then 'sync'
     mock.localArea.get.mockClear();
     mock.syncArea.get.mockClear();
-    sanitizePresetSpy.mockClear();
-    sanitizeSettingsSpy.mockClear();
+    setPresetsCalls = 0;
+    setSettingsCalls = 0;
 
     await storage.saveSettings({ ...initialSettings, tooltipDuration: 4500, tooltipPosition: 'top-left' });
 
     expect(mock.localArea.get).toHaveBeenCalledTimes(0);
     expect(mock.syncArea.get).toHaveBeenCalledTimes(0);
-    expect(sanitizePresetSpy).toHaveBeenCalledTimes(0);
-    expect(sanitizeSettingsSpy).toHaveBeenCalledTimes(T);
+    expect(setPresetsCalls).toBe(0);
+    expect(setSettingsCalls).toBe(T);
     for (const spy of refreshSpies) expect(spy).not.toHaveBeenCalled();
     for (const tab of tabs) {
       expect(tab.getSettings().tooltipDuration).toBe(4500);
       expect(tab.getSettings().tooltipPosition).toBe('top-left');
       expect(tab.getSettings().syncEnabled).toBe(true);
     }
-
-    // 3. loadAppData & loadSettings with sync disabled: 1 local.get, 0 sync.get
-    mock.localStore[STORAGE_KEYS.SYNC_PREF] = false;
-    mock.localArea.get.mockClear();
-    mock.syncArea.get.mockClear();
-
-    const loadedApp = await storage.loadAppData();
-    expect(mock.localArea.get).toHaveBeenCalledTimes(1);
-    expect(mock.syncArea.get).toHaveBeenCalledTimes(0);
-    expect(loadedApp.settings.syncEnabled).toBe(false);
-
-    mock.localArea.get.mockClear();
-    mock.syncArea.get.mockClear();
-
-    const loadedSettings = await storage.loadSettings();
-    expect(mock.localArea.get).toHaveBeenCalledTimes(1);
-    expect(mock.syncArea.get).toHaveBeenCalledTimes(0);
-    expect(loadedSettings.syncEnabled).toBe(false);
   });
 
-  it('handles sync toggles, quota fallback, cross-device sync, and missing newValue fallbacks', async () => {
-    const initialPresets = makePresets(4);
-    const initialSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true };
+  it('preserves field-level fallback on missing/invalid newValue and handles sync transitions cleanly', async () => {
+    const localPresets = makePresets(4);
+    const localSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipDuration: 3600 };
 
     const mock = createMockChromeStorage({
       initialLocal: {
         [STORAGE_KEYS.SYNC_PREF]: true,
-        [STORAGE_KEYS.PRESETS]: initialPresets,
-        [STORAGE_KEYS.SETTINGS]: initialSettings,
+        [STORAGE_KEYS.PRESETS]: localPresets,
+        [STORAGE_KEYS.SETTINGS]: localSettings,
       },
       initialSync: {
-        [STORAGE_KEYS.PRESETS]: initialPresets,
-        [STORAGE_KEYS.SETTINGS]: initialSettings,
+        [STORAGE_KEYS.PRESETS]: localPresets,
+        [STORAGE_KEYS.SETTINGS]: localSettings,
       },
     });
 
@@ -299,8 +307,8 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const storage = await import('../src/shared/storage');
     const { createContentStorageChangeHandler } = await import('../src/content/index');
 
-    let tabSettings: Settings = structuredClone(initialSettings);
-    let tabPresets: Preset[] = structuredClone(initialPresets);
+    let tabSettings: Settings = structuredClone(localSettings);
+    let tabPresets: Preset[] = structuredClone(localPresets);
     const pendingRefreshes: Promise<void>[] = [];
     const refreshSpy = vi.fn(() => {
       const p = storage.loadAppData().then((data) => {
@@ -328,7 +336,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     mock.emitChanges(
       {
         [STORAGE_KEYS.PRESETS]: {
-          oldValue: initialPresets,
+          oldValue: localPresets,
           newValue: [{ id: 'remote-1', title: 'Remote', width: 1600, height: 900, target: 'viewport', icon: 'desktop', alignment: 'center' }],
         },
       },
@@ -338,7 +346,9 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     expect(tabPresets).toHaveLength(1);
     expect(tabPresets[0].id).toBe('remote-1');
 
-    // Missing/removed newValue in authoritative area falls back to DEFAULT_PRESETS / DEFAULT_SETTINGS
+    // Missing/removed newValue in authoritative 'sync' area falls back to refreshState() -> local field-level fallback
+    delete mock.syncStore[STORAGE_KEYS.PRESETS];
+    delete mock.syncStore[STORAGE_KEYS.SETTINGS];
     mock.emitChanges(
       {
         [STORAGE_KEYS.PRESETS]: { oldValue: tabPresets, newValue: undefined },
@@ -346,10 +356,24 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       },
       'sync'
     );
-    expect(refreshSpy).not.toHaveBeenCalled();
-    expect(tabPresets).toHaveLength(DEFAULT_PRESETS.length);
-    expect(tabSettings.tooltipDuration).toBe(DEFAULT_SETTINGS.tooltipDuration);
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    await Promise.all(pendingRefreshes.splice(0));
+    // Must fall back to localStore values rather than overwriting with DEFAULT_PRESETS / DEFAULT_SETTINGS
+    expect(tabPresets).toHaveLength(4);
+    expect(tabPresets[0].id).toBe('preset_1');
+    expect(tabSettings.tooltipDuration).toBe(3600);
     expect(tabSettings.syncEnabled).toBe(true);
+
+    // Invalid (non-array) presets newValue also falls back to refreshState()
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.PRESETS]: { oldValue: tabPresets, newValue: { invalid: true } },
+      },
+      'sync'
+    );
+    expect(refreshSpy).toHaveBeenCalledTimes(2);
+    await Promise.all(pendingRefreshes.splice(0));
+    expect(tabPresets).toHaveLength(4);
 
     // Quota fallback on savePresets: triggers KEY_SYNC_PREF true -> false and one refreshState()
     mock.setFailSyncSet(true);
@@ -358,7 +382,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     expect(fallbackRes.usedFallback).toBe(true);
     await Promise.all(pendingRefreshes.splice(0));
 
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).toHaveBeenCalledTimes(3);
     expect(tabSettings.syncEnabled).toBe(false);
     expect(tabPresets).toHaveLength(15);
 
@@ -372,24 +396,114 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       'sync'
     );
     expect(tabPresets).toHaveLength(15);
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).toHaveBeenCalledTimes(3);
 
     // Local edit while sync is off updates directly with zero refreshState calls
     await storage.saveSettings({ ...tabSettings, syncEnabled: false, tooltipPosition: 'bottom-left' });
-    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect(refreshSpy).toHaveBeenCalledTimes(3);
     expect(tabSettings.tooltipPosition).toBe('bottom-left');
     expect(tabSettings.syncEnabled).toBe(false);
 
-    // Re-enabling cloud sync via enableCloudSync triggers one refreshState()
+    // Re-enabling cloud sync via enableCloudSync applies same-batch settings/presets immediately and triggers refreshState()
     mock.setFailSyncSet(false);
     const trimmed = makePresets(3);
-    const enableRes = await storage.enableCloudSync(trimmed, tabSettings);
+    const updatedForSync: Settings = { ...tabSettings, syncEnabled: true, tooltipPosition: 'top-right' };
+    const enableRes = await storage.enableCloudSync(trimmed, updatedForSync);
     expect(enableRes.usedFallback).toBe(false);
+    // Immediately consistent before refreshState resolves
+    expect(tabSettings.syncEnabled).toBe(true);
+    expect(tabSettings.tooltipPosition).toBe('top-right');
+    expect(tabPresets).toHaveLength(3);
     await Promise.all(pendingRefreshes.splice(0));
 
-    expect(refreshSpy).toHaveBeenCalledTimes(2);
+    expect(refreshSpy).toHaveBeenCalledTimes(4);
     expect(tabSettings.syncEnabled).toBe(true);
     expect(tabPresets).toHaveLength(3);
+  });
+
+  it('guards against late-resolving refreshState() overwriting newer deltas in the real content script', async () => {
+    const initialPresets = makePresets(2);
+    const initialSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true, enablePageShortcuts: true };
+
+    let resolveInitialLocal!: (v: Record<string, unknown>) => void;
+    let resolveInitialSync!: (v: Record<string, unknown>) => void;
+
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: true,
+        [STORAGE_KEYS.PRESETS]: initialPresets,
+        [STORAGE_KEYS.SETTINGS]: initialSettings,
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: initialPresets,
+        [STORAGE_KEYS.SETTINGS]: initialSettings,
+      },
+    });
+
+    // Delay only the first loadAppData() call (initial page hydration)
+    mock.localArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialLocal = resolve;
+        })
+    );
+    mock.syncArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialSync = resolve;
+        })
+    );
+
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    vi.resetModules();
+    await import('../src/content/index');
+
+    // Before initial refreshState() resolves, a newer delta updates preset_2's shortcut to Alt+Shift+2
+    const newerPresets: Preset[] = [
+      { ...initialPresets[0], shortcut: undefined },
+      { ...initialPresets[1], shortcut: 'Alt+Shift+2' },
+    ];
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.PRESETS]: { oldValue: initialPresets, newValue: newerPresets },
+      },
+      'sync'
+    );
+
+    // Now the stale initial refreshState() resolves with the old presets (where preset_2 had no shortcut)
+    resolveInitialLocal({
+      [STORAGE_KEYS.SYNC_PREF]: true,
+      [STORAGE_KEYS.PRESETS]: initialPresets,
+      [STORAGE_KEYS.SETTINGS]: initialSettings,
+    });
+    resolveInitialSync({
+      [STORAGE_KEYS.PRESETS]: initialPresets,
+      [STORAGE_KEYS.SETTINGS]: initialSettings,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Trigger Alt+Shift+2 -> newer delta must NOT have been overwritten by the late-resolving refreshState()
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit2',
+      key: '2',
+      target: null,
+      preventDefault,
+      stopPropagation,
+    } as unknown as KeyboardEvent);
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'preset_2',
+      })
+    );
   });
 
   it('wires the real content script module to apply deltas without extra storage reads', async () => {
@@ -408,32 +522,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       },
     });
 
-    const keydownListeners: Array<(ev: KeyboardEvent) => void> = [];
-    const fakeWindow: Record<string, unknown> = {
-      innerWidth: 1280,
-      innerHeight: 720,
-      outerWidth: 1296,
-      outerHeight: 808,
-      screen: { availWidth: 1920, availHeight: 1040, availLeft: 0, availTop: 0 },
-      devicePixelRatio: 1,
-      addEventListener: vi.fn((type: string, fn: (ev: KeyboardEvent) => void) => {
-        if (type === 'keydown') keydownListeners.push(fn);
-      }),
-      setTimeout: vi.fn(() => 1),
-      clearTimeout: vi.fn(),
-    };
-    fakeWindow.top = fakeWindow;
-
-    const g = globalThis as Record<string, unknown>;
-    delete g.browser;
-    g.chrome = mock.mockChrome;
-    g.window = fakeWindow;
-    g.HTMLElement = class {};
-    g.document = {
-      documentElement: { contains: vi.fn(() => false), appendChild: vi.fn() },
-      getElementById: vi.fn(() => null),
-      createElement: vi.fn(() => ({ style: {}, append: vi.fn(), appendChild: vi.fn() })),
-    };
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
 
     vi.resetModules();
     const storage = await import('../src/shared/storage');

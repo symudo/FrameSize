@@ -16,23 +16,33 @@ export interface ContentStorageState {
   setPresets: (next: Preset[]) => void;
   refreshState: () => Promise<void> | void;
   hasSyncStorage: () => boolean;
-  sanitizePresetsFn?: (raw: unknown) => Preset[];
-  sanitizeSettingsFn?: (raw: unknown) => Settings;
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
 export function createContentStorageChangeHandler(state: ContentStorageState) {
-  const applyPresets = state.sanitizePresetsFn ?? sanitizePresets;
-  const applySettings = state.sanitizeSettingsFn ?? sanitizeSettings;
-
   return (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
     const currentSettings = state.getSettings();
+    const settingsChange = changes[STORAGE_KEYS.SETTINGS];
+    const presetsChange = changes[STORAGE_KEYS.PRESETS];
 
     if (areaName === 'local' && changes[STORAGE_KEYS.SYNC_PREF]) {
       const rawSyncPref = changes[STORAGE_KEYS.SYNC_PREF].newValue;
       const nextSyncEnabled =
         typeof rawSyncPref === 'boolean' ? rawSyncPref : DEFAULT_SETTINGS.syncEnabled;
       if (nextSyncEnabled !== currentSettings.syncEnabled) {
-        state.setSettings({ ...currentSettings, syncEnabled: nextSyncEnabled });
+        if (settingsChange && isPlainObject(settingsChange.newValue)) {
+          const nextSettings = sanitizeSettings(settingsChange.newValue);
+          nextSettings.syncEnabled = nextSyncEnabled;
+          state.setSettings(nextSettings);
+        } else {
+          state.setSettings({ ...currentSettings, syncEnabled: nextSyncEnabled });
+        }
+        if (presetsChange && Array.isArray(presetsChange.newValue)) {
+          state.setPresets(sanitizePresets(presetsChange.newValue));
+        }
         void state.refreshState();
         return;
       }
@@ -44,14 +54,21 @@ export function createContentStorageChangeHandler(state: ContentStorageState) {
       return;
     }
 
-    if (changes[STORAGE_KEYS.SETTINGS]) {
-      const nextSettings = applySettings(changes[STORAGE_KEYS.SETTINGS].newValue);
+    const hasInvalidSettings = settingsChange !== undefined && !isPlainObject(settingsChange.newValue);
+    const hasInvalidPresets = presetsChange !== undefined && !Array.isArray(presetsChange.newValue);
+    if (hasInvalidSettings || hasInvalidPresets) {
+      void state.refreshState();
+      return;
+    }
+
+    if (settingsChange) {
+      const nextSettings = sanitizeSettings(settingsChange.newValue);
       nextSettings.syncEnabled = activeSyncEnabled;
       state.setSettings(nextSettings);
     }
 
-    if (changes[STORAGE_KEYS.PRESETS]) {
-      state.setPresets(applyPresets(changes[STORAGE_KEYS.PRESETS].newValue));
+    if (presetsChange) {
+      state.setPresets(sanitizePresets(presetsChange.newValue));
     }
   };
 }
@@ -70,6 +87,8 @@ if (
   winGuard.__framesizeContentLoaded = true;
   let settings: Settings = { ...DEFAULT_SETTINGS };
   let presets: Preset[] = [];
+  let settingsVersion = 0;
+  let presetsVersion = 0;
   let hostEl: HTMLDivElement | null = null;
   let tooltipEl: HTMLDivElement | null = null;
   let vpItemEl: HTMLSpanElement | null = null;
@@ -250,10 +269,16 @@ if (
   };
 
   const refreshState = async () => {
+    const targetSettingsVersion = ++settingsVersion;
+    const targetPresetsVersion = ++presetsVersion;
     try {
       const data = await loadAppData();
-      settings = data.settings;
-      presets = data.presets;
+      if (targetSettingsVersion === settingsVersion) {
+        settings = data.settings;
+      }
+      if (targetPresetsVersion === presetsVersion) {
+        presets = data.presets;
+      }
     } catch {
       // ignore if extension context invalidated
     }
@@ -324,9 +349,11 @@ if (
       createContentStorageChangeHandler({
         getSettings: () => settings,
         setSettings: (next) => {
+          settingsVersion += 1;
           settings = next;
         },
         setPresets: (next) => {
+          presetsVersion += 1;
           presets = next;
         },
         refreshState,
