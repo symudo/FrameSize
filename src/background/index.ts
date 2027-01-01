@@ -36,6 +36,7 @@ import {
   type SessionState,
   undoWindowKey,
 } from './session';
+import { resolveActiveWindowAndTab } from './windowResolver';
 
 interface PreloadedResizeContext {
   win: chrome.windows.Window;
@@ -54,33 +55,6 @@ interface ApplyResizeOptions {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function getActiveWindowAndTab(windowId?: number): Promise<{
-  win: chrome.windows.Window;
-  tab: chrome.tabs.Tab | null;
-}> {
-  if (typeof windowId === 'number' && windowId >= 0) {
-    try {
-      const win = await ext.windows.get(windowId, { populate: true });
-      const tab = win.tabs?.find((t) => t.active) ?? null;
-      return { win, tab };
-    } catch {
-      // 指定窗口已关闭时回退到最近聚焦窗口
-    }
-  }
-  try {
-    const win = await ext.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
-    if (win?.id !== undefined) {
-      const tab = win.tabs?.find((t) => t.active) ?? null;
-      return { win, tab };
-    }
-  } catch {
-    // 某些环境若无普通窗口则不限 windowTypes 兜底
-  }
-  const win = await ext.windows.getLastFocused({ populate: true });
-  const tab = win.tabs?.find((t) => t.active) ?? null;
-  return { win, tab };
 }
 
 async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> {
@@ -326,7 +300,7 @@ export async function getCurrentDimensions(
   autoZoomApplied = false,
   windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   const [metrics, zoom, sysArea, sessionState] = await Promise.all([
     queryTabMetrics(tab?.id),
     getTabZoom(tab?.id),
@@ -380,7 +354,7 @@ export async function applyResize(
   const preloaded = options?.preloaded;
   const { win, tab } = preloaded
     ? { win: preloaded.win, tab: preloaded.tab }
-    : await getActiveWindowAndTab(payload.windowId);
+    : await resolveActiveWindowAndTab(payload.windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -477,7 +451,7 @@ export async function applyResize(
       });
     }
 
-    return getCurrentDimensions(workArea);
+    return getCurrentDimensions(workArea, false, created?.id);
   }
 
   const preSessionUpdates: Record<string, unknown> = {};
@@ -688,7 +662,7 @@ export async function rotateCurrentWindow(
   hintScreen?: ScreenWorkArea,
   windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -745,7 +719,7 @@ async function centerCurrentWindow(
   hintScreen?: ScreenWorkArea,
   windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -780,7 +754,7 @@ async function resetCurrentTabZoom(
   hintScreen?: ScreenWorkArea,
   windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (tab?.id !== undefined) {
     await setTabZoomSafe(tab.id, 1);
     await clearTabAutoZoomOrigin(tab.id);
@@ -832,7 +806,7 @@ async function reloadActiveTab(
   hintScreen?: ScreenWorkArea,
   windowId?: number
 ): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (tab?.id !== undefined && isInjectableWebUrl(tab.url)) {
     const waiter = createTabReloadWaiter(tab.id);
     try {
@@ -856,7 +830,7 @@ async function reloadActiveTab(
 }
 
 async function undoResize(windowId?: number): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
@@ -890,7 +864,7 @@ async function undoResize(windowId?: number): Promise<CurrentDimensions> {
 }
 
 async function maximizeWindow(windowId?: number): Promise<CurrentDimensions> {
-  const { win } = await getActiveWindowAndTab(windowId);
+  const { win } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) throw new Error('No active browser window');
   await pushUndoSnapshot(win);
   const nextState: chrome.windows.windowStateEnum =
@@ -1007,18 +981,19 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
 });
 
 if (ext.commands?.onCommand) {
-  ext.commands.onCommand.addListener(async (command) => {
+  ext.commands.onCommand.addListener(async (command, tab) => {
+    const windowId = tab?.windowId;
     try {
       if (command === 'rotate-window') {
-        await rotateCurrentWindow();
+        await rotateCurrentWindow(undefined, windowId);
         return;
       }
       if (command === 'undo-resize') {
-        await undoResize();
+        await undoResize(windowId);
         return;
       }
       if (command === 'center-window') {
-        await centerCurrentWindow();
+        await centerCurrentWindow(undefined, windowId);
         return;
       }
       const match = /^apply-preset-(\d+)$/.exec(command);
@@ -1027,11 +1002,11 @@ if (ext.commands?.onCommand) {
         const { presets, settings } = await loadAppData();
         const preset = presets[index];
         if (preset) {
-          await applyPreset(preset, { settings });
+          await applyPreset(preset, { settings, windowId });
         }
       }
     } catch {
-      // 快捷键在无普通窗口等极端场景下静默处理
+      // 快捷键在无可用窗口等极端场景下静默处理
     }
   });
 }
