@@ -418,6 +418,7 @@ function isChangeAlreadyReflected(
 }
 
 async function runTrackedWrite<T>(task: () => Promise<T>): Promise<T> {
+  reloadSeq += 1;
   activeWriteCount += 1;
   try {
     return await task();

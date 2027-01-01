@@ -294,6 +294,64 @@ describe('options live sync, conflict preservation, and error handling', () => {
     expect(navPresets.textContent).toBe(enNav);
   });
 
+  it('invalidates in-flight reloadFromStorage when runTrackedWrite runs so stale reads cannot overwrite a newer write', async () => {
+    const h = await setupOptionsHarness();
+    const langSelect = h.getEl('opt-language');
+    const navPresets = h.getEl('nav-presets');
+    const zhNav = createTranslator('zh')('navPresets');
+
+    // Pause the next sync.get (used by reloadFromStorage) with a stale 'en' snapshot
+    const staleSnapshot = {
+      [STORAGE_KEYS.PRESETS]: structuredClone(BASE_PRESETS),
+      [STORAGE_KEYS.SETTINGS]: structuredClone({
+        ...DEFAULT_SETTINGS,
+        language: 'en' as const,
+        syncEnabled: true,
+      }),
+    };
+    let resolveStaleReload!: () => void;
+    h.syncGet.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveStaleReload = () => resolve(staleSnapshot);
+        })
+    );
+
+    // Trigger reloadFromStorage() before the user write starts
+    h.emitExternalChange('sync', {
+      [STORAGE_KEYS.PRESETS]: [
+        ...BASE_PRESETS,
+        {
+          id: 'stale-trigger',
+          title: 'Stale Trigger',
+          width: 800,
+          height: 600,
+          target: 'viewport',
+          icon: 'tablet',
+          alignment: 'center',
+        },
+      ],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // User completes a language switch (en -> zh) while the earlier reloadFromStorage is still in flight
+    langSelect.value = 'zh';
+    await langSelect.dispatchEvent('change');
+    await flushAsync();
+
+    expect(langSelect.value).toBe('zh');
+    expect(navPresets.textContent).toBe(zhNav);
+
+    // Stale reloadFromStorage finally resolves with old 'en' snapshot -> must be ignored
+    resolveStaleReload();
+    await flushAsync();
+
+    expect(langSelect.value).toBe('zh');
+    expect(navPresets.textContent).toBe(zhNav);
+    expect((h.syncStore[STORAGE_KEYS.SETTINGS] as Settings).language).toBe('zh');
+  });
+
   it('filters onChanged by areaName under default syncEnabled: true (ignores premature local mirror & session, reloads on sync)', async () => {
     const h = await setupOptionsHarness();
     h.localGet.mockClear();
