@@ -59,7 +59,7 @@ function sleep(ms: number): Promise<void> {
 
 async function sendTabMetricsMessage(
   tabId: number | undefined,
-  type: 'QUERY_PAGE_METRICS' | 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+  type: 'QUERY_PAGE_METRICS' | 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' | 'TOGGLE_PAGE_LAYOUT_OUTLINE'
 ): Promise<ViewportMetrics | null> {
   if (!tabId) return null;
   try {
@@ -81,6 +81,10 @@ async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> 
 
 async function toggleTabOverflowHighlight(tabId?: number): Promise<ViewportMetrics | null> {
   return sendTabMetricsMessage(tabId, 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT');
+}
+
+async function toggleTabLayoutOutline(tabId?: number): Promise<ViewportMetrics | null> {
+  return sendTabMetricsMessage(tabId, 'TOGGLE_PAGE_LAYOUT_OUTLINE');
 }
 
 async function getTabZoom(tabId?: number): Promise<number> {
@@ -355,6 +359,7 @@ async function finalizeCurrentDimensions(params: {
     isRestrictedPage: pageStatus === 'restricted',
     horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
+    layoutOutlineActive: metrics ? Boolean(metrics.layoutOutlineActive) : false,
   };
 }
 
@@ -693,6 +698,7 @@ export async function applyResize(
     isRestrictedPage: finalPageStatus === 'restricted',
     horizontalOverflowPx: latestMetrics ? (latestMetrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: latestMetrics ? Boolean(latestMetrics.overflowHighlightActive) : false,
+    layoutOutlineActive: latestMetrics ? Boolean(latestMetrics.layoutOutlineActive) : false,
   };
 }
 
@@ -808,6 +814,29 @@ async function toggleOverflowHighlight(
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   const [metrics, zoom, sysArea, sessionState] = await Promise.all([
     toggleTabOverflowHighlight(tab?.id),
+    getTabZoom(tab?.id),
+    getSystemDisplayWorkArea(win),
+    readSessionState(win.id, tab?.id),
+  ]);
+  return finalizeCurrentDimensions({
+    win,
+    tab,
+    metrics,
+    zoom,
+    sysArea,
+    sessionState,
+    hintScreen,
+    autoZoomApplied: false,
+  });
+}
+
+async function toggleLayoutOutline(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await resolveActiveWindowAndTab(windowId);
+  const [metrics, zoom, sysArea, sessionState] = await Promise.all([
+    toggleTabLayoutOutline(tab?.id),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
     readSessionState(win.id, tab?.id),
@@ -1000,6 +1029,8 @@ export async function handleMessage(
       return resetCurrentTabZoom(message.screen, message.windowId ?? senderWindowId);
     case 'TOGGLE_OVERFLOW_HIGHLIGHT':
       return toggleOverflowHighlight(message.screen, message.windowId ?? senderWindowId);
+    case 'TOGGLE_LAYOUT_OUTLINE':
+      return toggleLayoutOutline(message.screen, message.windowId ?? senderWindowId);
     case 'RELOAD_ACTIVE_TAB':
       return reloadActiveTab(message.screen, message.windowId ?? senderWindowId);
     case 'UNDO_RESIZE':
@@ -1034,7 +1065,8 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
   if (
     message.type === 'QUERY_PAGE_METRICS' ||
     message.type === 'SHOW_TOOLTIP_HINT' ||
-    message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+    message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' ||
+    message.type === 'TOGGLE_PAGE_LAYOUT_OUTLINE'
   ) {
     return false;
   }
@@ -1061,6 +1093,10 @@ if (ext.commands?.onCommand) {
       }
       if (command === 'center-window') {
         await centerCurrentWindow(undefined, windowId);
+        return;
+      }
+      if (command === 'toggle-layout-outline') {
+        await toggleLayoutOutline(undefined, windowId);
         return;
       }
       const match = /^apply-preset-(\d+)$/.exec(command);

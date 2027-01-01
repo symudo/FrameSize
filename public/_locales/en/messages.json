@@ -17,6 +17,9 @@
   "cmdCenter": {
     "message": "Center current window on screen"
   },
+  "cmdLayoutOutline": {
+    "message": "Toggle page layout outlines"
+  },
   "cmdPreset1": {
     "message": "Apply preset #1"
   },

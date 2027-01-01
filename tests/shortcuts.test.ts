@@ -238,5 +238,22 @@ describe('shared shortcut diagnostics', () => {
     expect(
       formatShortcutDiagnosticTooltip('Alt+1', disabledDiagnostics.get('p1'), tZh)
     ).toContain('页面内快捷键已关闭');
+
+    const outlinePreset = [makePreset('p4', 'Outline', 'Alt+Shift+O')];
+    const outlineDiag = diagnosePresetShortcuts(outlinePreset, {
+      enablePageShortcuts: true,
+      commands: DEFAULT_BROWSER_COMMANDS,
+    });
+    expect(outlineDiag.get('p4')?.status).toBe('conflict');
+    expect(outlineDiag.get('p4')?.conflict).toEqual({
+      kind: 'browser-command',
+      command: { name: 'toggle-layout-outline', shortcut: 'Alt+Shift+O' },
+    });
+    expect(
+      formatShortcutDiagnosticTooltip('Alt+Shift+O', outlineDiag.get('p4'), tEn)
+    ).toContain('Toggle layout outlines');
+    expect(
+      formatShortcutDiagnosticTooltip('Alt+Shift+O', outlineDiag.get('p4'), tZh)
+    ).toContain('切换元素轮廓线');
   });
 });

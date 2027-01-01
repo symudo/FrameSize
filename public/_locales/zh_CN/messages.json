@@ -17,6 +17,9 @@
   "cmdCenter": {
     "message": "将当前窗口居中到所在屏幕"
   },
+  "cmdLayoutOutline": {
+    "message": "切换页面元素轮廓线"
+  },
   "cmdPreset1": {
     "message": "应用第 1 个预设"
   },

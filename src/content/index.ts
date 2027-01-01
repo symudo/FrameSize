@@ -10,6 +10,7 @@ import {
   STORAGE_KEYS,
 } from '../shared/storage';
 import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
+import { createLayoutOutlineController } from './layoutOutline';
 import {
   createOverflowHighlighter,
   measureHorizontalOverflowPx,
@@ -126,6 +127,7 @@ if (
   let lastInnerH = window.innerHeight;
   let isReady = false;
   const overflowHighlighter = createOverflowHighlighter();
+  const layoutOutlineController = createLayoutOutlineController();
 
   const getMetrics = (): ViewportMetrics => {
     const horizontalOverflowPx = measureHorizontalOverflowPx();
@@ -138,6 +140,7 @@ if (
       screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
       horizontalOverflowPx,
       overflowHighlightActive: overflowHighlighter.isActive(),
+      layoutOutlineActive: layoutOutlineController.isActive(),
     };
   };
 
@@ -408,6 +411,7 @@ if (
 
   window.addEventListener('pagehide', () => {
     overflowHighlighter.clear();
+    layoutOutlineController.disable();
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -442,6 +446,11 @@ if (
     }
     if (message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
       overflowHighlighter.toggle();
+      sendResponse(getMetrics());
+      return false;
+    }
+    if (message.type === 'TOGGLE_PAGE_LAYOUT_OUTLINE') {
+      layoutOutlineController.toggle();
       sendResponse(getMetrics());
       return false;
     }

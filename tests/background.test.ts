@@ -35,6 +35,7 @@ interface MockEnvOptions {
   refinementError?: { dx: number; dy: number };
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  layoutOutlineActive?: boolean;
 }
 
 function createMockChromeEnv(opts: MockEnvOptions = {}) {
@@ -50,6 +51,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let metricsUnavailable = Boolean(opts.restricted || opts.metricsUnavailable);
   let currentOverflowPx = opts.horizontalOverflowPx ?? 0;
   let currentOverflowHighlightActive = opts.overflowHighlightActive ?? false;
+  let currentLayoutOutlineActive = opts.layoutOutlineActive ?? false;
 
   const windowsMap = new Map<number, chrome.windows.Window>();
   const overheadByWinId = new Map<number, { dx: number; dy: number }>();
@@ -330,11 +332,12 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        layoutOutlineActive: currentLayoutOutlineActive,
       };
       return metrics;
     }
     if (msg.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
-      if (opts.restricted) {
+      if (opts.restricted || metricsUnavailable) {
         throw new Error('Cannot access chrome:// URL');
       }
       const winId = windowIdByTabId.get(tid);
@@ -348,6 +351,25 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        layoutOutlineActive: currentLayoutOutlineActive,
+      } satisfies ViewportMetrics;
+    }
+    if (msg.type === 'TOGGLE_PAGE_LAYOUT_OUTLINE') {
+      if (opts.restricted || metricsUnavailable) {
+        throw new Error('Cannot access tab content script');
+      }
+      const winId = windowIdByTabId.get(tid);
+      const win = winId !== undefined ? windowsMap.get(winId) : undefined;
+      const oh = (winId !== undefined ? overheadByWinId.get(winId) : undefined) ?? defaultOverhead;
+      const currentZoom = zoomByTabId.get(tid) ?? 1;
+      currentLayoutOutlineActive = !currentLayoutOutlineActive;
+      return {
+        innerWidth: Math.round(((win?.width ?? 1280) - oh.dx) / currentZoom),
+        innerHeight: Math.round(((win?.height ?? 800) - oh.dy) / currentZoom),
+        screen: workArea,
+        horizontalOverflowPx: currentOverflowPx,
+        overflowHighlightActive: currentOverflowHighlightActive,
+        layoutOutlineActive: currentLayoutOutlineActive,
       } satisfies ViewportMetrics;
     }
     return { ok: true };
@@ -825,6 +847,84 @@ describe('background IPC deduplication and parallelization', () => {
     expect(dims.isRestrictedPage).toBe(true);
     expect(dims.horizontalOverflowPx).toBe(0);
     expect(dims.overflowHighlightActive).toBe(false);
+  });
+
+  it('routes TOGGLE_LAYOUT_OUTLINE, propagates layoutOutlineActive, and handles toggle-layout-outline command', async () => {
+    const env = createMockChromeEnv({
+      layoutOutlineActive: false,
+    });
+    vi.resetModules();
+    const { handleMessage, applyResize } = await import('../src/background/index');
+
+    const afterEnable = (await handleMessage({
+      type: 'TOGGLE_LAYOUT_OUTLINE',
+      windowId: 1,
+    })) as { layoutOutlineActive: boolean; pageStatus: string };
+
+    expect(env.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
+      type: 'TOGGLE_PAGE_LAYOUT_OUTLINE',
+    });
+    expect(afterEnable.pageStatus).toBe('ready');
+    expect(afterEnable.layoutOutlineActive).toBe(true);
+
+    // layoutOutlineActive is preserved across applyResize
+    const resized = await applyResize({
+      width: 1024,
+      height: 768,
+      target: 'viewport',
+      alignment: 'center',
+      windowId: 1,
+    });
+    expect(resized.layoutOutlineActive).toBe(true);
+
+    // Keyboard command toggles layout outlines off on ready tab
+    const cmdListener = env.getCommandListener();
+    expect(cmdListener).toBeTypeOf('function');
+    await cmdListener!('toggle-layout-outline', { id: 101, windowId: 1 } as chrome.tabs.Tab);
+
+    const afterCommand = (await handleMessage({
+      type: 'GET_CURRENT_DIMENSIONS',
+      windowId: 1,
+    })) as { layoutOutlineActive: boolean };
+    expect(afterCommand.layoutOutlineActive).toBe(false);
+  });
+
+  it('ignores TOGGLE_PAGE_LAYOUT_OUTLINE in background runtime.onMessage guard', async () => {
+    const env = createMockChromeEnv();
+    vi.resetModules();
+    await import('../src/background/index');
+
+    const listener = env.getMessageListener();
+    expect(listener).toBeTypeOf('function');
+    const sendResponse = vi.fn();
+    const result = listener!({ type: 'TOGGLE_PAGE_LAYOUT_OUTLINE' }, {}, sendResponse);
+
+    expect(result).toBe(false);
+    expect(sendResponse).not.toHaveBeenCalled();
+  });
+
+  it('silently no-ops toggle-layout-outline command and TOGGLE_LAYOUT_OUTLINE on restricted and needs-reload tabs', async () => {
+    for (const scenario of [
+      { tabUrl: 'chrome://extensions', restricted: true, expectedStatus: 'restricted' },
+      { tabUrl: 'https://example.com', metricsUnavailable: true, expectedStatus: 'needs-reload' },
+    ]) {
+      const env = createMockChromeEnv(scenario);
+      vi.resetModules();
+      const { handleMessage } = await import('../src/background/index');
+
+      const cmdListener = env.getCommandListener();
+      await expect(
+        cmdListener!('toggle-layout-outline', { id: 101, windowId: 1 } as chrome.tabs.Tab)
+      ).resolves.toBeUndefined();
+
+      const dims = (await handleMessage({
+        type: 'TOGGLE_LAYOUT_OUTLINE',
+        windowId: 1,
+      })) as { pageStatus: string; layoutOutlineActive: boolean };
+
+      expect(dims.pageStatus).toBe(scenario.expectedStatus);
+      expect(dims.layoutOutlineActive).toBe(false);
+    }
   });
 });
 

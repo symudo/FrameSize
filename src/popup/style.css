@@ -171,6 +171,18 @@ html, body {
   color: var(--text);
 }
 
+.icon-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-fg);
+  color: var(--accent-fg);
+}
+
+.icon-btn.active:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: var(--accent-fg);
+  color: var(--accent-fg);
+}
+
 .icon-btn:active:not(:disabled) {
   transform: scale(0.95);
 }

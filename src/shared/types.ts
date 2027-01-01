@@ -69,6 +69,7 @@ export interface ViewportMetrics {
   screen: ScreenWorkArea;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  layoutOutlineActive?: boolean;
 }
 
 export interface FrameOverhead {
@@ -102,6 +103,7 @@ export interface CurrentDimensions {
   isRestrictedPage: boolean;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  layoutOutlineActive?: boolean;
 }
 
 export interface ResizePayload {
@@ -137,9 +139,11 @@ export type RuntimeMessage =
   | { type: 'CENTER_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'TOGGLE_OVERFLOW_HIGHLIGHT'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'TOGGLE_LAYOUT_OUTLINE'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'RELOAD_ACTIVE_TAB'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'UNDO_RESIZE'; windowId?: number }
   | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
   | { type: 'QUERY_PAGE_METRICS' }
   | { type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' }
+  | { type: 'TOGGLE_PAGE_LAYOUT_OUTLINE' }
   | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number };

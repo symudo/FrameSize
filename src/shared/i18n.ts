@@ -19,6 +19,10 @@ const ZH_MESSAGES = {
   overflowHighlightActiveTitle: '已高亮横向溢出元素，点击关闭高亮',
   overflowHighlightOnToast: '已高亮横向溢出元素',
   overflowHighlightOffToast: '已关闭溢出高亮',
+  layoutOutlineTitle: '切换页面元素轮廓线（Alt+Shift+O）',
+  layoutOutlineActiveTitle: '已开启页面元素轮廓线，点击关闭（Alt+Shift+O）',
+  layoutOutlineOnToast: '已开启页面元素轮廓线',
+  layoutOutlineOffToast: '已关闭页面元素轮廓线',
   rotateTitle: '交换宽高（Alt+Shift+R）',
   undoTitle: '恢复上一次窗口尺寸（Alt+Shift+Z）',
   maximize: '最大化',
@@ -154,6 +158,7 @@ const ZH_MESSAGES = {
   cmdRotateLabel: '旋转窗口',
   cmdUndoLabel: '撤销调整',
   cmdCenterLabel: '居中窗口',
+  cmdLayoutOutlineLabel: '切换元素轮廓线',
 } as const;
 
 export type I18nKey = keyof typeof ZH_MESSAGES;
@@ -177,6 +182,10 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   overflowHighlightActiveTitle: 'Overflowing elements highlighted — click to clear highlights',
   overflowHighlightOnToast: 'Highlighted overflowing elements',
   overflowHighlightOffToast: 'Overflow highlights cleared',
+  layoutOutlineTitle: 'Toggle layout outlines (Alt+Shift+O)',
+  layoutOutlineActiveTitle: 'Layout outlines active — click to turn off (Alt+Shift+O)',
+  layoutOutlineOnToast: 'Layout outlines enabled',
+  layoutOutlineOffToast: 'Layout outlines disabled',
   rotateTitle: 'Swap width & height (Alt+Shift+R)',
   undoTitle: 'Restore previous window size (Alt+Shift+Z)',
   maximize: 'Maximize',
@@ -311,6 +320,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   cmdRotateLabel: 'Rotate window',
   cmdUndoLabel: 'Undo resize',
   cmdCenterLabel: 'Center window',
+  cmdLayoutOutlineLabel: 'Toggle layout outlines',
 };
 
 function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {

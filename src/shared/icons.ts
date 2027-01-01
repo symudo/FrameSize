@@ -56,7 +56,8 @@ export type UiIconName =
   | 'arrowDown'
   | 'edit'
   | 'trash'
-  | 'warning';
+  | 'warning'
+  | 'layoutOutline';
 
 const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
@@ -178,6 +179,14 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       },
       { tag: 'line', attrs: { x1: '12', y1: '9', x2: '12', y2: '13' } },
       { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12.01', y2: '17' } },
+    ],
+  },
+  layoutOutline: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2', 'stroke-dasharray': '3 2.5' } },
+      { tag: 'rect', attrs: { x: '7', y: '7', width: '10', height: '4', rx: '1' } },
+      { tag: 'rect', attrs: { x: '7', y: '14', width: '4.5', height: '3', rx: '0.8' } },
+      { tag: 'rect', attrs: { x: '13.5', y: '14', width: '3.5', height: '3', rx: '0.8' } },
     ],
   },
 };

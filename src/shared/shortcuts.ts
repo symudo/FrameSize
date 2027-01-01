@@ -48,6 +48,7 @@ export const DEFAULT_BROWSER_COMMANDS: readonly BrowserCommandShortcut[] = [
   { name: 'rotate-window', shortcut: 'Alt+Shift+R' },
   { name: 'undo-resize', shortcut: 'Alt+Shift+Z' },
   { name: 'center-window', shortcut: 'Alt+Shift+C' },
+  { name: 'toggle-layout-outline', shortcut: 'Alt+Shift+O' },
 ];
 
 /**
@@ -268,6 +269,8 @@ export function getBrowserCommandDisplayName(
       return t('cmdUndoLabel');
     case 'center-window':
       return t('cmdCenterLabel');
+    case 'toggle-layout-outline':
+      return t('cmdLayoutOutlineLabel');
     default:
       return command.name;
   }

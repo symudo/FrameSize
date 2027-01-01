@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  createLayoutOutlineController,
+  LAYOUT_OUTLINE_STYLE_CSS,
+  LAYOUT_OUTLINE_STYLE_ID,
+} from '../src/content/layoutOutline';
+import {
   createOverflowHighlighter,
   measureHorizontalOverflowPx,
   OVERFLOW_ATTR,
@@ -1663,6 +1668,10 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
     return sendResponse;
   };
 
+  const dispatchPageHide = () => {
+    for (const fn of windowListeners.get('pagehide') ?? []) fn();
+  };
+
   return {
     win,
     doc,
@@ -1671,6 +1680,7 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
     cancelAnimationFrameMock,
     getTooltipEl,
     dispatchResize,
+    dispatchPageHide,
     setHidden,
     flushAnimationFrames,
     sendRuntimeMessage,
@@ -1822,6 +1832,7 @@ describe('content HUD visibility and animation frame lifecycle', () => {
       },
       horizontalOverflowPx: 0,
       overflowHighlightActive: false,
+      layoutOutlineActive: false,
     });
 
     env.setHidden(false);
@@ -1843,5 +1854,115 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     );
     expect(addListenerCalls).toContain('pagehide');
     expect(addListenerCalls).not.toContain('beforeunload');
+  });
+
+  it('toggles layout outlines via TOGGLE_PAGE_LAYOUT_OUTLINE and cleans up on pagehide', async () => {
+    const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
+
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+
+    const enableResp = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_LAYOUT_OUTLINE' });
+    expect(enableResp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        layoutOutlineActive: true,
+        overflowHighlightActive: false,
+      })
+    );
+    const styleEl = env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID);
+    expect(styleEl).not.toBeNull();
+    expect(styleEl?.textContent).toBe(LAYOUT_OUTLINE_STYLE_CSS);
+
+    // pagehide removes injected style and resets active flag
+    env.dispatchPageHide();
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+
+    const afterHideResp = env.sendRuntimeMessage({ type: 'QUERY_PAGE_METRICS' });
+    expect(afterHideResp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        layoutOutlineActive: false,
+      })
+    );
+
+    // Subsequent toggle turns it back on and then off cleanly
+    const reEnableResp = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_LAYOUT_OUTLINE' });
+    expect(reEnableResp).toHaveBeenCalledWith(
+      expect.objectContaining({ layoutOutlineActive: true })
+    );
+    const disableResp = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_LAYOUT_OUTLINE' });
+    expect(disableResp).toHaveBeenCalledWith(
+      expect.objectContaining({ layoutOutlineActive: false })
+    );
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+  });
+});
+
+describe('content layout outline controller', () => {
+  it('injects a single idempotent style element, removes it on disable, and uses outline instead of border', () => {
+    const env = createFakeEnv({ clientWidth: 1000, scrollWidth: 1000, bodyChildren: [] });
+    const controller = createLayoutOutlineController({ doc: env.doc });
+
+    expect(controller.isActive()).toBe(false);
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+
+    expect(controller.enable()).toBe(true);
+    expect(controller.isActive()).toBe(true);
+    expect(controller.enable()).toBe(true);
+
+    const injectedStyles = env.head.children.filter(
+      (el) => !el.removed && el.id === LAYOUT_OUTLINE_STYLE_ID
+    );
+    expect(injectedStyles).toHaveLength(1);
+
+    const css = injectedStyles[0].textContent ?? '';
+    expect(css).toContain('outline:');
+    expect(css).not.toMatch(/\bborder\s*:/);
+    expect(css).toContain(`:not(#${TOOLTIP_HOST_ID})`);
+    expect(css).toContain(`:not([${OVERFLOW_ATTR}="true"])`);
+    expect(css).toContain(':not(script)');
+    expect(css).toContain(':not(style)');
+    expect(css).toContain(':not(html)');
+    expect(css).toContain(':not(head)');
+
+    expect(controller.toggle()).toBe(false);
+    expect(controller.isActive()).toBe(false);
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+
+    // Disable is safe to call repeatedly
+    controller.disable();
+    expect(controller.isActive()).toBe(false);
+  });
+
+  it('coexists independently with overflow highlights on overflowing pages', () => {
+    const wideEl = new FakeNode({ rect: { left: 0, right: 1200, width: 1200, height: 80 } });
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [wideEl],
+    });
+
+    const overflowHighlighter = createOverflowHighlighter({ doc: env.doc, win: env.win });
+    const layoutOutline = createLayoutOutlineController({ doc: env.doc });
+
+    expect(layoutOutline.enable()).toBe(true);
+    expect(overflowHighlighter.apply()).toBe(true);
+
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).not.toBeNull();
+    expect(env.doc.getElementById(OVERFLOW_STYLE_ID)).not.toBeNull();
+    expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBe('true');
+
+    // Clearing overflow highlights leaves layout outlines active
+    overflowHighlighter.clear();
+    expect(env.doc.getElementById(OVERFLOW_STYLE_ID)).toBeNull();
+    expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(layoutOutline.isActive()).toBe(true);
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).not.toBeNull();
+
+    // Re-applying overflow highlights and disabling layout outlines leaves overflow highlights active
+    expect(overflowHighlighter.apply()).toBe(true);
+    layoutOutline.disable();
+    expect(env.doc.getElementById(LAYOUT_OUTLINE_STYLE_ID)).toBeNull();
+    expect(overflowHighlighter.isActive()).toBe(true);
+    expect(env.doc.getElementById(OVERFLOW_STYLE_ID)).not.toBeNull();
+    expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBe('true');
   });
 });

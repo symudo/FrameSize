@@ -1371,4 +1371,65 @@ describe('popup toolbar actions and retry banner', () => {
       windowId: 7,
     });
   });
+
+  it('toggles #btn-layout-outline on ready tabs and disables it on restricted and needs-reload tabs', async () => {
+    let layoutOutlineActive = false;
+    let pageStatus: CurrentDimensions['pageStatus'] = 'ready';
+
+    const { getEl, sendMessage } = await setupPopupHarness(async (msg) => {
+      const { type } = msg as { type: string };
+      if (type === 'TOGGLE_LAYOUT_OUTLINE') {
+        if (pageStatus === 'ready') {
+          layoutOutlineActive = !layoutOutlineActive;
+        }
+      }
+      return {
+        ok: true,
+        data: makeDims({
+          pageStatus,
+          isRestrictedPage: pageStatus === 'restricted',
+          layoutOutlineActive: pageStatus === 'ready' ? layoutOutlineActive : false,
+        }),
+      };
+    });
+
+    const btn = getEl('btn-layout-outline');
+    const toast = getEl('toast');
+
+    // Ready tab starts enabled and inactive
+    expect(btn.disabled).toBe(false);
+    expect(btn.classList.contains('active')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+    // First click enables layout outlines
+    await triggerClick(btn);
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      type: 'TOGGLE_LAYOUT_OUTLINE',
+      screen: expectedScreen,
+      windowId: 7,
+    });
+    expect(btn.classList.contains('active')).toBe(true);
+    expect(btn.getAttribute('aria-pressed')).toBe('true');
+    expect(toast.textContent).toBe('Layout outlines enabled');
+
+    // Second click disables layout outlines
+    await triggerClick(btn);
+    expect(btn.classList.contains('active')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+    expect(toast.textContent).toBe('Layout outlines disabled');
+
+    // Restricted tab disables button and clears active state
+    pageStatus = 'restricted';
+    await triggerClick(getEl('btn-center'));
+    expect(btn.disabled).toBe(true);
+    expect(btn.classList.contains('active')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+
+    // Needs-reload tab also keeps button disabled
+    pageStatus = 'needs-reload';
+    await triggerClick(getEl('btn-center'));
+    expect(btn.disabled).toBe(true);
+    expect(btn.classList.contains('active')).toBe(false);
+    expect(btn.getAttribute('aria-pressed')).toBe('false');
+  });
 });

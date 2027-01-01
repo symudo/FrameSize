@@ -57,6 +57,12 @@
       },
       "description": "__MSG_cmdCenter__"
     },
+    "toggle-layout-outline": {
+      "suggested_key": {
+        "default": "Alt+Shift+O"
+      },
+      "description": "__MSG_cmdLayoutOutline__"
+    },
     "apply-preset-1": {
       "description": "__MSG_cmdPreset1__"
     },

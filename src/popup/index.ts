@@ -337,6 +337,17 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   }
   undoBtn.disabled = !dims.canUndo;
 
+  const layoutOutlineBtn = $<HTMLButtonElement>('btn-layout-outline');
+  const isLayoutOutlineReady = pageStatus === 'ready';
+  const isLayoutOutlineActive = isLayoutOutlineReady && Boolean(dims.layoutOutlineActive);
+  layoutOutlineBtn.disabled = !isLayoutOutlineReady;
+  layoutOutlineBtn.classList.toggle('active', isLayoutOutlineActive);
+  layoutOutlineBtn.setAttribute('aria-pressed', String(isLayoutOutlineActive));
+  setAccessibleButtonLabel(
+    layoutOutlineBtn,
+    isLayoutOutlineActive ? t('layoutOutlineActiveTitle') : t('layoutOutlineTitle')
+  );
+
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
   const refW =
@@ -552,6 +563,10 @@ async function saveNewPreset(
 function applyStaticLabels(): void {
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
 
+  const btnLayoutOutline = $<HTMLButtonElement>('btn-layout-outline');
+  setIconContent(btnLayoutOutline, createUiIcon('layoutOutline'));
+  setAccessibleButtonLabel(btnLayoutOutline, t('layoutOutlineTitle'));
+
   const btnCenter = $<HTMLButtonElement>('btn-center');
   setIconContent(btnCenter, createUiIcon('center'));
   setAccessibleButtonLabel(btnCenter, t('centerTitle'));
@@ -627,6 +642,27 @@ async function runToolbarAction(type: ToolbarActionType, toastKey?: I18nKey): Pr
 }
 
 function bindEvents(): void {
+  $<HTMLButtonElement>('btn-layout-outline').addEventListener('click', async () => {
+    try {
+      const windowId = await getPopupWindowId();
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'TOGGLE_LAYOUT_OUTLINE',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      });
+      updateMetricsUI(dims);
+      const pageStatus =
+        dims.pageStatus ?? (dims.isRestrictedPage ? 'restricted' : 'ready');
+      if (pageStatus === 'ready') {
+        showToast(
+          dims.layoutOutlineActive ? t('layoutOutlineOnToast') : t('layoutOutlineOffToast')
+        );
+      }
+    } catch (err) {
+      showErrorToast(err);
+    }
+  });
+
   $<HTMLButtonElement>('btn-center').addEventListener('click', async () => {
     await runToolbarAction('CENTER_WINDOW', 'centeredToast');
   });
