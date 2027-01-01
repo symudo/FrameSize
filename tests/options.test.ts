@@ -15,6 +15,7 @@ const BASE_PRESETS: Preset[] = [
 
 async function flushAsync(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function setupOptionsHarness(options?: {
@@ -81,7 +82,8 @@ async function setupOptionsHarness(options?: {
   const writeArea = (
     store: Record<string, unknown>,
     areaName: 'local' | 'sync',
-    items: Record<string, unknown>
+    items: Record<string, unknown>,
+    asyncEmit = false
   ) => {
     const changes: StorageChangeMap = {};
     for (const [k, v] of Object.entries(items)) {
@@ -89,17 +91,23 @@ async function setupOptionsHarness(options?: {
       store[k] = cloneVal(v);
       changes[k] = { oldValue, newValue: cloneVal(v) };
     }
-    emitChanges(changes, areaName);
+    if (asyncEmit) {
+      setTimeout(() => emitChanges(changes, areaName), 0);
+    } else {
+      emitChanges(changes, areaName);
+    }
   };
 
+  let syncSetBlocker: Promise<void> | null = null;
   const localGet = vi.fn(async (keys?: string | string[] | null) => readStore(localStore, keys));
   const syncGet = vi.fn(async (keys?: string | string[] | null) => readStore(syncStore, keys));
   const localSet = vi.fn(async (items: Record<string, unknown>) => {
     if (failLocalSet) throw new Error('QUOTA_BYTES local storage write failed');
-    writeArea(localStore, 'local', items);
+    writeArea(localStore, 'local', items, true);
   });
   const syncSet = vi.fn(async (items: Record<string, unknown>) => {
-    writeArea(syncStore, 'sync', items);
+    if (syncSetBlocker) await syncSetBlocker;
+    writeArea(syncStore, 'sync', items, true);
   });
 
   const g = globalThis as Record<string, unknown>;
@@ -161,6 +169,9 @@ async function setupOptionsHarness(options?: {
     setFailLocalSet: (val: boolean) => {
       failLocalSet = val;
     },
+    setSyncSetBlocker: (blocker: Promise<void> | null) => {
+      syncSetBlocker = blocker;
+    },
     setImportMode: (mode: 'merge' | 'replace') => {
       importMode = mode;
     },
@@ -217,6 +228,70 @@ describe('options live sync, conflict preservation, and error handling', () => {
     expect(h.getRenderedPresetIds()).toEqual(['p2', 'p1']);
     // Only mutatePresets' loadAppData (1 localGet + 1 syncGet) + savePresets' isSyncEnabledLocal (1 localGet)
     expect(h.syncGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('defers and applies concurrent external changes arriving during an in-flight Options write instead of dropping them', async () => {
+    const h = await setupOptionsHarness();
+    let releaseSyncSet!: () => void;
+    h.setSyncSetBlocker(
+      new Promise<void>((resolve) => {
+        releaseSyncSet = resolve;
+      })
+    );
+
+    // Start an Options write (activeWriteCount becomes 1 while sync.set is in flight)
+    const closePopupToggle = h.getEl('opt-close-popup');
+    closePopupToggle.checked = true;
+    const writePromise = closePopupToggle.dispatchEvent('change');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // External Popup adds a preset while Options' write is still in flight
+    const concurrentPreset: Preset = {
+      id: 'popup-concurrent',
+      title: 'Concurrent Popup',
+      width: 1024,
+      height: 768,
+      target: 'viewport',
+      icon: 'tablet',
+      alignment: 'center',
+    };
+    h.emitExternalChange('sync', {
+      [STORAGE_KEYS.PRESETS]: [...BASE_PRESETS, concurrentPreset],
+    });
+
+    // Release Options' in-flight write and let deferred reload settle
+    h.setSyncSetBlocker(null);
+    releaseSyncSet();
+    await writePromise;
+    await flushAsync();
+
+    expect(closePopupToggle.checked).toBe(true);
+    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'popup-concurrent']);
+  });
+
+  it('re-renders back to original language on rapid en -> zh -> en toggles', async () => {
+    const h = await setupOptionsHarness();
+    const langSelect = h.getEl('opt-language');
+    const navPresets = h.getEl('nav-presets');
+    const enNav = createTranslator('en')('navPresets');
+    const zhNav = createTranslator('zh')('navPresets');
+
+    expect(navPresets.textContent).toBe(enNav);
+    expect(enNav).not.toBe(zhNav);
+
+    // Queue 'zh' then immediately queue 'en' before the first write resolves
+    langSelect.value = 'zh';
+    const first = langSelect.dispatchEvent('change');
+    langSelect.value = 'en';
+    const second = langSelect.dispatchEvent('change');
+
+    await Promise.all([first, second]);
+    await flushAsync();
+
+    expect(langSelect.value).toBe('en');
+    expect((h.syncStore[STORAGE_KEYS.SETTINGS] as Settings).language).toBe('en');
+    expect(navPresets.textContent).toBe(enNav);
   });
 
   it('filters onChanged by areaName under default syncEnabled: true (ignores premature local mirror & session, reloads on sync)', async () => {

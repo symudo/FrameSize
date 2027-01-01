@@ -625,6 +625,72 @@ describe('serialized read-modify-write and error handling', () => {
     });
   });
 
+  it('replaceAppData writes sync.set before local SYNC_PREF: true and falls back directly to false on sync failure', async () => {
+    const callOrder: string[] = [];
+    const seenSyncPrefs: unknown[] = [];
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: makePresets(2),
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'bottom-right' },
+      },
+    });
+    mock.mockChrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local' && STORAGE_KEYS.SYNC_PREF in changes) {
+        seenSyncPrefs.push(changes[STORAGE_KEYS.SYNC_PREF]?.newValue);
+      }
+    });
+
+    const origLocalSet = mock.mockChrome.storage.local.set;
+    const origSyncSet = mock.mockChrome.storage.sync.set;
+    mock.mockChrome.storage.local.set = vi.fn(async (items: Record<string, unknown>) => {
+      callOrder.push('local.set');
+      return origLocalSet(items);
+    });
+    mock.mockChrome.storage.sync.set = vi.fn(async (items: Record<string, unknown>) => {
+      callOrder.push('sync.set');
+      return origSyncSet(items);
+    });
+
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { replaceAppData } = await import('../src/shared/storage');
+
+    // 1. Over-quota presets with syncEnabled: true -> sync.set fails, local written once with syncEnabled: false, never emits SYNC_PREF: true
+    const largePresets = makePresets(68);
+    const syncedSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'top-left' };
+    const failRes = await replaceAppData(largePresets, syncedSettings);
+
+    expect(failRes.usedFallback).toBe(true);
+    expect(failRes.settings?.syncEnabled).toBe(false);
+    expect(callOrder).toEqual(['sync.set', 'local.set']);
+    expect(seenSyncPrefs).toEqual([false]);
+    expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(false);
+    expect((mock.localStore[STORAGE_KEYS.SETTINGS] as Settings).syncEnabled).toBe(false);
+    expect(mock.localStore[STORAGE_KEYS.PRESETS]).toHaveLength(68);
+    // Existing cloud data untouched
+    expect(mock.syncStore[STORAGE_KEYS.PRESETS]).toHaveLength(2);
+
+    // 2. Under-quota presets with syncEnabled: true -> sync.set succeeds before local.set enables SYNC_PREF: true
+    callOrder.length = 0;
+    seenSyncPrefs.length = 0;
+    const smallPresets = makePresets(4);
+    const okRes = await replaceAppData(smallPresets, syncedSettings);
+
+    expect(okRes.usedFallback).toBe(false);
+    expect(okRes.settings?.syncEnabled).toBe(true);
+    expect(callOrder).toEqual(['sync.set', 'local.set']);
+    expect(seenSyncPrefs).toEqual([true]);
+    expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(true);
+    expect(mock.syncStore[STORAGE_KEYS.PRESETS]).toHaveLength(4);
+  });
+
   it('propagates local.set rejections in savePresets, saveSettings, enableCloudSync, and replaceAppData', async () => {
     const localSet = vi.fn().mockRejectedValue(new Error('QUOTA_BYTES exceeded'));
     const localGet = vi.fn().mockResolvedValue({

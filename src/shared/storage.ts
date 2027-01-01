@@ -357,6 +357,9 @@ export async function mutateSettings(
 /**
  * 覆盖导入专用：将 presets 与可选 settings 合并为单次 local.set（及单次 sync.set），
  * 避免“新 settings + 旧 presets”半写状态。
+ * 当导入配置启用云同步时，遵循与 enableCloudSync 一致的跨区写入顺序：
+ * 先写 storage.sync 成功后再开启本地 KEY_SYNC_PREF: true；若 sync.set 失败，
+ * 则直接以 syncEnabled: false 写入本地，避免其他标签页误收 SYNC_PREF: false -> true。
  */
 export async function replaceAppData(
   presets: Preset[],
@@ -368,28 +371,32 @@ export async function replaceAppData(
       return { presets, usedFallback };
     }
 
-    await ext.storage.local.set({
-      [KEY_SYNC_PREF]: settings.syncEnabled,
-      [KEY_SETTINGS]: settings,
-      [KEY_PRESETS]: presets,
-    });
-
     if (settings.syncEnabled && ext.storage.sync) {
       try {
         await ext.storage.sync.set({
           [KEY_SETTINGS]: settings,
           [KEY_PRESETS]: presets,
         });
-        return { presets, settings, usedFallback: false };
       } catch {
-        await safeDisableSyncLocal(settings);
+        const fallbackSettings: Settings = { ...settings, syncEnabled: false };
+        await ext.storage.local.set({
+          [KEY_SYNC_PREF]: false,
+          [KEY_SETTINGS]: fallbackSettings,
+          [KEY_PRESETS]: presets,
+        });
         return {
           presets,
-          settings: { ...settings, syncEnabled: false },
+          settings: fallbackSettings,
           usedFallback: true,
         };
       }
     }
+
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: settings.syncEnabled,
+      [KEY_SETTINGS]: settings,
+      [KEY_PRESETS]: presets,
+    });
 
     return { presets, settings, usedFallback: false };
   });

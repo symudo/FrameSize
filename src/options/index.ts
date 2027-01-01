@@ -291,8 +291,12 @@ function syncSettingsControls(): void {
   }
 }
 
+function canReloadNow(): boolean {
+  return activeWriteCount === 0 && !isReordering && dragSourceId === null;
+}
+
 async function reloadFromStorage(): Promise<void> {
-  if (isReordering || dragSourceId !== null) {
+  if (!canReloadNow()) {
     pendingStorageReload = true;
     return;
   }
@@ -306,7 +310,7 @@ async function reloadFromStorage(): Promise<void> {
   }
 
   if (seq !== reloadSeq) return;
-  if (isReordering || dragSourceId !== null) {
+  if (!canReloadNow()) {
     pendingStorageReload = true;
     return;
   }
@@ -330,7 +334,7 @@ async function reloadFromStorage(): Promise<void> {
 }
 
 function flushPendingStorageReload(): void {
-  if (pendingStorageReload && !isReordering && dragSourceId === null) {
+  if (pendingStorageReload && canReloadNow()) {
     pendingStorageReload = false;
     void reloadFromStorage();
   }
@@ -358,24 +362,50 @@ function shouldReloadForStorageChange(
   return syncActive;
 }
 
+function isChangeAlreadyReflected(
+  changes: Record<string, { oldValue?: unknown; newValue?: unknown }>
+): boolean {
+  if (!settings) return false;
+  if (
+    STORAGE_KEYS.SYNC_PREF in changes &&
+    changes[STORAGE_KEYS.SYNC_PREF]?.newValue !== settings.syncEnabled
+  ) {
+    return false;
+  }
+  if (
+    STORAGE_KEYS.SETTINGS in changes &&
+    JSON.stringify(changes[STORAGE_KEYS.SETTINGS]?.newValue) !== JSON.stringify(settings)
+  ) {
+    return false;
+  }
+  if (
+    STORAGE_KEYS.PRESETS in changes &&
+    JSON.stringify(changes[STORAGE_KEYS.PRESETS]?.newValue) !== JSON.stringify(presets)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 async function runTrackedWrite<T>(task: () => Promise<T>): Promise<T> {
   activeWriteCount += 1;
   try {
     return await task();
   } finally {
     activeWriteCount -= 1;
+    flushPendingStorageReload();
   }
 }
 
 async function resyncAfterWriteFailure(): Promise<void> {
-  const prevLanguage = settings?.language;
   const seq = ++reloadSeq;
   try {
     const data = await loadAppData();
     if (seq !== reloadSeq) return;
+    const languageChanged = settings?.language !== data.settings.language;
     presets = data.presets;
     settings = data.settings;
-    if (prevLanguage !== settings.language) {
+    if (languageChanged) {
       t = createTranslator(settings.language);
       renderI18n();
     }
@@ -390,10 +420,15 @@ async function persistPresets(
   updater: (current: Preset[]) => Preset[]
 ): Promise<{ ok: boolean; usedFallback: boolean }> {
   try {
-    const res = await runTrackedWrite(() => mutatePresets(updater));
-    presets = res.presets;
+    const res = await runTrackedWrite(async () => {
+      const out = await mutatePresets(updater);
+      presets = out.presets;
+      if (out.usedFallback) {
+        settings = { ...settings, syncEnabled: false };
+      }
+      return out;
+    });
     if (res.usedFallback) {
-      settings = { ...settings, syncEnabled: false };
       syncSettingsControls();
       showToast(t('syncFallbackNotice'));
     }
@@ -410,12 +445,14 @@ async function persistSettings(
   updater: (current: Settings) => Settings,
   showMsg = true
 ): Promise<{ ok: boolean; usedFallback: boolean }> {
-  const prevLanguage = settings.language;
   try {
-    const res = await runTrackedWrite(() => mutateSettings(updater));
-    const languageChanged = prevLanguage !== res.settings.language;
-    settings = res.settings;
-    if (languageChanged) {
+    const res = await runTrackedWrite(async () => {
+      const out = await mutateSettings(updater);
+      const languageChanged = settings.language !== out.settings.language;
+      settings = out.settings;
+      return { ...out, languageChanged };
+    });
+    if (res.languageChanged) {
       t = createTranslator(settings.language);
       renderI18n();
       renderPresetTable();
@@ -938,13 +975,15 @@ function bindEvents(): void {
       return;
     }
 
-    const prevLanguage = settings.language;
     try {
-      const res = await runTrackedWrite(() => enableCloudSyncLatest());
-      const languageChanged = prevLanguage !== res.settings.language;
-      presets = res.presets;
-      settings = res.settings;
-      if (languageChanged) {
+      const res = await runTrackedWrite(async () => {
+        const out = await enableCloudSyncLatest();
+        const languageChanged = settings.language !== out.settings.language;
+        presets = out.presets;
+        settings = out.settings;
+        return { ...out, languageChanged };
+      });
+      if (res.languageChanged) {
         t = createTranslator(settings.language);
         renderI18n();
       }
@@ -1025,13 +1064,11 @@ function bindEvents(): void {
     const mode =
       document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
       'replace';
-    const prevLang = settings.language;
 
     try {
-      let usedFallback = false;
-      if (mode === 'merge') {
-        const presetsRes = await runTrackedWrite(() =>
-          mutatePresets((current) => {
+      const res = await runTrackedWrite(async () => {
+        if (mode === 'merge') {
+          const presetsRes = await mutatePresets((current) => {
             const existingIds = new Set(current.map((p) => p.id));
             const appended = imported.presets.map((p) =>
               existingIds.has(p.id)
@@ -1042,34 +1079,35 @@ function bindEvents(): void {
                 : p
             );
             return [...current, ...appended];
-          })
-        );
-        presets = presetsRes.presets;
-        usedFallback = presetsRes.usedFallback;
-        if (usedFallback) {
-          settings = { ...settings, syncEnabled: false };
+          });
+          presets = presetsRes.presets;
+          if (presetsRes.usedFallback) {
+            settings = { ...settings, syncEnabled: false };
+          }
+          return { usedFallback: presetsRes.usedFallback, languageChanged: false };
         }
-      } else {
-        const replaceRes = await runTrackedWrite(() =>
-          replaceAppData(imported.presets, imported.settings)
+
+        const replaceRes = await replaceAppData(imported.presets, imported.settings);
+        const languageChanged = Boolean(
+          replaceRes.settings && settings.language !== replaceRes.settings.language
         );
         presets = replaceRes.presets;
         if (replaceRes.settings) {
           settings = replaceRes.settings;
         }
-        usedFallback = replaceRes.usedFallback;
-        if (usedFallback) {
+        if (replaceRes.usedFallback) {
           settings = { ...settings, syncEnabled: false };
         }
-      }
+        return { usedFallback: replaceRes.usedFallback, languageChanged };
+      });
 
-      if (settings.language !== prevLang) {
+      if (res.languageChanged) {
         t = createTranslator(settings.language);
         renderI18n();
       }
       syncSettingsControls();
       renderPresetTable();
-      showToast(t(usedFallback ? 'syncFallbackNotice' : 'importSuccess'));
+      showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'importSuccess'));
     } catch (err) {
       console.error('[FrameSize]', err);
       await resyncAfterWriteFailure();
@@ -1091,10 +1129,13 @@ export async function init(): Promise<void> {
 
   if (ext.storage?.onChanged) {
     ext.storage.onChanged.addListener((changes, areaName) => {
-      if (activeWriteCount > 0) return;
-      if (shouldReloadForStorageChange(changes, areaName)) {
-        void reloadFromStorage();
+      if (!shouldReloadForStorageChange(changes, areaName)) return;
+      if (activeWriteCount > 0) {
+        pendingStorageReload = true;
+        return;
       }
+      if (isChangeAlreadyReflected(changes)) return;
+      void reloadFromStorage();
     });
   }
 
