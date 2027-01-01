@@ -272,7 +272,42 @@ describe('popup status banner ARIA live regions and focus preservation', () => {
     expect(alertLive.textContent).toBe('');
   });
 
-  it('reuses reload button with aria-disabled during reload, announces reloadingTab, and clears on ready', async () => {
+  it('keeps the full 100ms throttle window when identical errors fail rapidly before timer fires', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const sendMessage = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, error: 'Failed 1' })
+      .mockResolvedValueOnce({ ok: false, error: 'Failed 2' })
+      .mockResolvedValueOnce({ ok: false, error: 'Failed 3' });
+
+    const { init, getEl } = await setupPopupHarness({ sendMessage });
+    await init();
+
+    const banner = getEl('restricted-banner')!;
+    const alertLive = getEl('banner-alert-live')!;
+    const retryBtn = banner.children[1] as ReturnType<typeof createFakeElement>;
+
+    // First retry fails -> clears alertLive and starts 100ms window
+    retryBtn.dispatchEvent('click');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(alertLive.textContent).toBe('');
+
+    // Second retry fails 40ms later while alertLive is still empty -> must NOT write back synchronously
+    await vi.advanceTimersByTimeAsync(40);
+    retryBtn.dispatchEvent('click');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(alertLive.textContent).toBe('');
+
+    // 60ms after second failure (100ms since first) -> old timer was canceled, still empty
+    await vi.advanceTimersByTimeAsync(60);
+    expect(alertLive.textContent).toBe('');
+
+    // 100ms after second failure -> re-announced
+    await vi.advanceTimersByTimeAsync(40);
+    expect(alertLive.textContent).toBe(tEn('loadDimensionsError'));
+  });
+
+  it('reuses reload button with aria-disabled during reload, preserves needsReloadHint without duplicating Reloading…, and clears on ready', async () => {
     let resolveReload!: (val: { ok: boolean; data: CurrentDimensions }) => void;
     const sendMessage = vi
       .fn()
@@ -306,7 +341,7 @@ describe('popup status banner ARIA live regions and focus preservation', () => {
     const reloadBtn = banner.children[1] as ReturnType<typeof createFakeElement>;
     const replaceCallsBeforeReload = banner.replaceChildren.mock.calls.length;
 
-    // Click Reload -> reuses button with aria-disabled="true" (keeps focus) and announces reloadingTab
+    // Click Reload -> reuses button with aria-disabled="true" (keeps focus) and preserves needsReloadHint
     reloadBtn.dispatchEvent('click');
 
     expect(banner.children[1]).toBe(reloadBtn);
@@ -314,7 +349,7 @@ describe('popup status banner ARIA live regions and focus preservation', () => {
     expect(reloadBtn.disabled).toBe(false);
     expect(reloadBtn.getAttribute('aria-disabled')).toBe('true');
     expect(reloadBtn.textContent).toBe(tEn('reloadingTab'));
-    expect(statusLive.textContent).toBe(tEn('reloadingTab'));
+    expect(statusLive.textContent).toBe(tEn('needsReloadHint'));
     expect(alertLive.textContent).toBe('');
 
     // Second click while aria-disabled is ignored

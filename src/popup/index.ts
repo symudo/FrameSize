@@ -25,6 +25,7 @@ let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
 let alertReannounceTimer: number | null = null;
+let lastAlertAnnouncement = '';
 let bannerTextEl: HTMLSpanElement | null = null;
 let bannerActionBtn: HTMLButtonElement | null = null;
 let bannerActionHandler: (() => void) | null = null;
@@ -96,6 +97,7 @@ function syncBannerLiveRegions(
   const alertLive = document.getElementById('banner-alert-live');
 
   if (kind === 'hidden') {
+    lastAlertAnnouncement = '';
     if (statusLive) statusLive.textContent = '';
     if (alertLive) alertLive.textContent = '';
     return;
@@ -103,19 +105,25 @@ function syncBannerLiveRegions(
 
   if (kind === 'error') {
     if (statusLive) statusLive.textContent = '';
-    if (!alertLive) return;
-    if (alertLive.textContent === announcement) {
+    if (!alertLive) {
+      lastAlertAnnouncement = '';
+      return;
+    }
+    if (alertLive.textContent === announcement || lastAlertAnnouncement === announcement) {
+      lastAlertAnnouncement = announcement;
       alertLive.textContent = '';
       alertReannounceTimer = window.setTimeout(() => {
         alertReannounceTimer = null;
         alertLive.textContent = announcement;
       }, ALERT_REANNOUNCE_DELAY_MS);
     } else {
+      lastAlertAnnouncement = announcement;
       alertLive.textContent = announcement;
     }
     return;
   }
 
+  lastAlertAnnouncement = '';
   if (alertLive) alertLive.textContent = '';
   if (statusLive) statusLive.textContent = announcement;
 }
@@ -123,8 +131,7 @@ function syncBannerLiveRegions(
 function renderStatusBanner(
   kind: 'hidden' | 'restricted' | 'needs-reload' | 'error',
   message = '',
-  action?: { label: string; disabled?: boolean; onClick: () => void },
-  announcement = message
+  action?: { label: string; disabled?: boolean; onClick: () => void }
 ): void {
   const banner = $<HTMLDivElement>('restricted-banner');
   banner.classList.remove('needs-reload', 'error');
@@ -163,7 +170,7 @@ function renderStatusBanner(
     bannerActionBtn.textContent = action.label;
     if (action.disabled) {
       bannerActionBtn.setAttribute('aria-disabled', 'true');
-    } else {
+    } else if (bannerActionBtn.getAttribute('aria-disabled') !== null) {
       bannerActionBtn.removeAttribute('aria-disabled');
     }
     bannerActionHandler = action.onClick;
@@ -183,23 +190,18 @@ function renderStatusBanner(
   }
 
   banner.classList.remove('hidden');
-  syncBannerLiveRegions(kind, announcement);
+  syncBannerLiveRegions(kind, message);
 }
 
 async function reloadCurrentTab(): Promise<void> {
   if (isReloadingTab) return;
   isReloadingTab = true;
   if (currentDims?.pageStatus === 'needs-reload') {
-    renderStatusBanner(
-      'needs-reload',
-      t('needsReloadHint'),
-      {
-        label: t('reloadingTab'),
-        disabled: true,
-        onClick: () => {},
-      },
-      t('reloadingTab')
-    );
+    renderStatusBanner('needs-reload', t('needsReloadHint'), {
+      label: t('reloadingTab'),
+      disabled: true,
+      onClick: () => {},
+    });
   }
   try {
     const windowId = await getPopupWindowId();
@@ -293,18 +295,13 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   }
 
   if (pageStatus === 'needs-reload') {
-    renderStatusBanner(
-      'needs-reload',
-      t('needsReloadHint'),
-      {
-        label: isReloadingTab ? t('reloadingTab') : t('reloadTab'),
-        disabled: isReloadingTab,
-        onClick: () => {
-          void reloadCurrentTab();
-        },
+    renderStatusBanner('needs-reload', t('needsReloadHint'), {
+      label: isReloadingTab ? t('reloadingTab') : t('reloadTab'),
+      disabled: isReloadingTab,
+      onClick: () => {
+        void reloadCurrentTab();
       },
-      isReloadingTab ? t('reloadingTab') : t('needsReloadHint')
-    );
+    });
   } else if (pageStatus === 'restricted') {
     renderStatusBanner('restricted', t('restrictedHint'));
   } else {
