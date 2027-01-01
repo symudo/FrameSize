@@ -3,17 +3,32 @@ import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import type { Preset, ScreenWorkArea, ViewportMetrics } from '../src/shared/types';
 import { STORAGE_KEYS } from '../src/shared/storage';
 
+interface MockWindowSpec {
+  id: number;
+  type: chrome.windows.windowTypeEnum;
+  focused: boolean;
+  width: number;
+  height: number;
+  left: number;
+  top: number;
+  tabId: number;
+  overhead?: { dx: number; dy: number };
+  zoom?: number;
+}
+
 interface MockEnvOptions {
   presets?: Preset[];
   settings?: typeof DEFAULT_SETTINGS;
   syncEnabled?: boolean;
   window?: Partial<chrome.windows.Window>;
+  windows?: MockWindowSpec[];
   tabId?: number;
   zoom?: number;
   restricted?: boolean;
   workArea?: ScreenWorkArea;
   cachedScreen?: ScreenWorkArea;
   cachedOverhead?: { dx: number; dy: number };
+  popOutOverhead?: { dx: number; dy: number };
   autoZoomMap?: Record<string, number>;
   refinementError?: { dx: number; dy: number };
 }
@@ -26,27 +41,72 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     availHeight: 1040,
     systemDpr: 1,
   };
-  const overhead = { dx: 16, dy: 88 };
-  const tabId = opts.tabId ?? 101;
-  let currentZoom = opts.zoom ?? 1;
-  let winState: chrome.windows.Window = {
-    id: 1,
-    focused: true,
-    alwaysOnTop: false,
-    incognito: false,
-    type: 'normal',
-    state: 'normal',
-    width: 1296,
-    height: 808,
-    left: 100,
-    top: 100,
-    tabs: [{ id: tabId, active: true, windowId: 1 } as chrome.tabs.Tab],
-    ...opts.window,
-  };
+  const defaultOverhead = { dx: 16, dy: 88 };
+  const popOutOverhead = opts.popOutOverhead ?? { dx: 16, dy: 40 };
+
+  const windowsMap = new Map<number, chrome.windows.Window>();
+  const overheadByWinId = new Map<number, { dx: number; dy: number }>();
+  const windowIdByTabId = new Map<number, number>();
+  const zoomByTabId = new Map<number, number>();
+
+  if (opts.windows) {
+    for (const spec of opts.windows) {
+      windowsMap.set(spec.id, {
+        id: spec.id,
+        focused: spec.focused,
+        alwaysOnTop: false,
+        incognito: false,
+        type: spec.type,
+        state: 'normal',
+        width: spec.width,
+        height: spec.height,
+        left: spec.left,
+        top: spec.top,
+        tabs: [
+          {
+            id: spec.tabId,
+            active: true,
+            windowId: spec.id,
+            url: 'https://example.com',
+          } as chrome.tabs.Tab,
+        ],
+      });
+      overheadByWinId.set(spec.id, spec.overhead ?? defaultOverhead);
+      windowIdByTabId.set(spec.tabId, spec.id);
+      zoomByTabId.set(spec.tabId, spec.zoom ?? opts.zoom ?? 1);
+    }
+  } else {
+    const tabId = opts.tabId ?? 101;
+    const singleWin: chrome.windows.Window = {
+      id: 1,
+      focused: true,
+      alwaysOnTop: false,
+      incognito: false,
+      type: 'normal',
+      state: 'normal',
+      width: 1296,
+      height: 808,
+      left: 100,
+      top: 100,
+      tabs: [{ id: tabId, active: true, windowId: 1 } as chrome.tabs.Tab],
+      ...opts.window,
+    };
+    const winId = singleWin.id ?? 1;
+    windowsMap.set(winId, singleWin);
+    overheadByWinId.set(winId, defaultOverhead);
+    windowIdByTabId.set(tabId, winId);
+    zoomByTabId.set(tabId, opts.zoom ?? 1);
+  }
+
+  let nextWindowId = Math.max(...windowsMap.keys(), 10) + 1;
+  const cloneWindow = (win: chrome.windows.Window): chrome.windows.Window => ({
+    ...win,
+    tabs: win.tabs ? win.tabs.map((t) => ({ ...t })) : undefined,
+  });
 
   const sessionStore: Record<string, unknown> = {};
   if (opts.cachedScreen) sessionStore.framesize_screen_cache = opts.cachedScreen;
-  if (opts.cachedOverhead) sessionStore.framesize_overhead_cache = opts.cachedOverhead;
+  if (opts.cachedOverhead) sessionStore.framesize_overhead_cache = { ...opts.cachedOverhead };
   if (opts.autoZoomMap) {
     for (const [tid, z] of Object.entries(opts.autoZoomMap)) {
       sessionStore[`framesize_auto_zoom_tab_${tid}`] = z;
@@ -76,7 +136,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let queryCountAfterUpdate = 0;
   let updateCount = 0;
 
-  let commandListener: ((command: string) => Promise<void> | void) | null = null;
+  let commandListener: ((command: string, tab?: chrome.tabs.Tab) => Promise<void> | void) | null = null;
 
   const localGet = vi.fn().mockImplementation(async (keys?: string | string[]) => {
     callOrder.push('storage.local.get');
@@ -122,38 +182,110 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     }
   });
 
-  const windowsGet = vi.fn().mockImplementation(async () => {
+  const windowsGet = vi.fn().mockImplementation(async (windowId: number) => {
     callOrder.push('windows.get');
-    return { ...winState };
+    const win = windowsMap.get(windowId);
+    if (!win) {
+      throw new Error(`No window with id: ${windowId}`);
+    }
+    return cloneWindow(win);
   });
 
-  const windowsGetLastFocused = vi.fn().mockImplementation(async () => {
-    callOrder.push('windows.getLastFocused');
-    return { ...winState };
-  });
+  const windowsGetLastFocused = vi
+    .fn()
+    .mockImplementation(async (queryInfo?: chrome.windows.QueryOptions) => {
+      callOrder.push('windows.getLastFocused');
+      const all = Array.from(windowsMap.values());
+      const allowed = queryInfo?.windowTypes;
+      const filtered = allowed
+        ? all.filter((w) => w.type !== undefined && allowed.includes(w.type))
+        : all;
+      const match = filtered.find((w) => w.focused) ?? filtered[0];
+      if (!match) {
+        throw new Error('No matching window');
+      }
+      return cloneWindow(match);
+    });
 
-  const windowsUpdate = vi.fn().mockImplementation(async (_id: number, info: chrome.windows.UpdateInfo) => {
+  const windowsUpdate = vi.fn().mockImplementation(async (windowId: number, info: chrome.windows.UpdateInfo) => {
     callOrder.push('windows.update');
     updateCount++;
-    winState = {
-      ...winState,
-      width: info.width ?? winState.width,
-      height: info.height ?? winState.height,
-      left: info.left ?? winState.left,
-      top: info.top ?? winState.top,
-      state: info.state ?? winState.state,
+    const win = windowsMap.get(windowId);
+    if (!win) {
+      throw new Error(`No window with id: ${windowId}`);
+    }
+    const updated: chrome.windows.Window = {
+      ...win,
+      width: info.width ?? win.width,
+      height: info.height ?? win.height,
+      left: info.left ?? win.left,
+      top: info.top ?? win.top,
+      state: info.state ?? win.state,
     };
-    return { ...winState };
+    windowsMap.set(windowId, updated);
+    return cloneWindow(updated);
   });
 
-  const tabsSendMessage = vi.fn().mockImplementation(async (_tid: number, msg: { type: string }) => {
+  const windowsCreate = vi.fn().mockImplementation(async (createData: chrome.windows.CreateData) => {
+    callOrder.push('windows.create');
+    const createdId = nextWindowId++;
+    for (const w of windowsMap.values()) {
+      w.focused = false;
+    }
+
+    let movedTab: chrome.tabs.Tab | undefined;
+    if (createData.tabId !== undefined) {
+      const oldWinId = windowIdByTabId.get(createData.tabId);
+      if (oldWinId !== undefined) {
+        const oldWin = windowsMap.get(oldWinId);
+        if (oldWin?.tabs) {
+          movedTab = oldWin.tabs.find((t) => t.id === createData.tabId);
+          oldWin.tabs = oldWin.tabs.filter((t) => t.id !== createData.tabId);
+        }
+      }
+      windowIdByTabId.set(createData.tabId, createdId);
+    }
+
+    const newTabId = createData.tabId ?? 900;
+    const newTab: chrome.tabs.Tab = {
+      ...(movedTab ?? ({ id: newTabId, url: 'https://example.com' } as chrome.tabs.Tab)),
+      active: true,
+      windowId: createdId,
+    };
+    if (!zoomByTabId.has(newTabId)) {
+      zoomByTabId.set(newTabId, 1);
+    }
+
+    const created: chrome.windows.Window = {
+      id: createdId,
+      focused: createData.focused ?? true,
+      alwaysOnTop: false,
+      incognito: false,
+      type: (createData.type as chrome.windows.windowTypeEnum) ?? 'popup',
+      state: 'normal',
+      width: createData.width ?? 800,
+      height: createData.height ?? 600,
+      left: createData.left ?? 100,
+      top: createData.top ?? 100,
+      tabs: [newTab],
+    };
+    windowsMap.set(createdId, created);
+    overheadByWinId.set(createdId, popOutOverhead);
+    return cloneWindow(created);
+  });
+
+  const tabsSendMessage = vi.fn().mockImplementation(async (tid: number, msg: { type: string }) => {
     callOrder.push(`tabs.sendMessage:${msg.type}`);
     if (msg.type === 'QUERY_PAGE_METRICS') {
       if (opts.restricted) {
         throw new Error('Cannot access chrome:// URL');
       }
-      let innerWidth = Math.round(((winState.width ?? 1280) - overhead.dx) / currentZoom);
-      let innerHeight = Math.round(((winState.height ?? 800) - overhead.dy) / currentZoom);
+      const winId = windowIdByTabId.get(tid);
+      const win = winId !== undefined ? windowsMap.get(winId) : undefined;
+      const oh = (winId !== undefined ? overheadByWinId.get(winId) : undefined) ?? defaultOverhead;
+      const currentZoom = zoomByTabId.get(tid) ?? 1;
+      let innerWidth = Math.round(((win?.width ?? 1280) - oh.dx) / currentZoom);
+      let innerHeight = Math.round(((win?.height ?? 800) - oh.dy) / currentZoom);
       if (updateCount === 1 && queryCountAfterUpdate === 0 && opts.refinementError) {
         innerWidth -= opts.refinementError.dx;
         innerHeight -= opts.refinementError.dy;
@@ -171,14 +303,14 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     return { ok: true };
   });
 
-  const tabsGetZoom = vi.fn().mockImplementation(async () => {
+  const tabsGetZoom = vi.fn().mockImplementation(async (tid: number) => {
     callOrder.push('tabs.getZoom');
-    return currentZoom;
+    return zoomByTabId.get(tid) ?? 1;
   });
 
-  const tabsSetZoom = vi.fn().mockImplementation(async (_tid: number, z: number) => {
+  const tabsSetZoom = vi.fn().mockImplementation(async (tid: number, z: number) => {
     callOrder.push(`tabs.setZoom:${z}`);
-    currentZoom = z;
+    zoomByTabId.set(tid, z);
   });
 
   const displayGetInfo = vi.fn().mockImplementation(async () => {
@@ -213,7 +345,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       get: windowsGet,
       getLastFocused: windowsGetLastFocused,
       update: windowsUpdate,
-      create: vi.fn(),
+      create: windowsCreate,
       onRemoved: { addListener: vi.fn() },
     },
     tabs: {
@@ -231,7 +363,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     },
     commands: {
       onCommand: {
-        addListener: vi.fn((fn: (cmd: string) => Promise<void> | void) => {
+        addListener: vi.fn((fn: (cmd: string, tab?: chrome.tabs.Tab) => Promise<void> | void) => {
           commandListener = fn;
         }),
       },
@@ -244,6 +376,8 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
 
   return {
     chromeMock,
+    windowsMap,
+    zoomByTabId,
     sessionStore,
     callOrder,
     getCommandListener: () => commandListener,
@@ -254,6 +388,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       windowsGet,
       windowsGetLastFocused,
       windowsUpdate,
+      windowsCreate,
       tabsSendMessage,
       tabsGetZoom,
       tabsSetZoom,
@@ -483,264 +618,12 @@ describe('background IPC deduplication and parallelization', () => {
   });
 });
 
-interface MultiWindowSpec {
-  id: number;
-  type: chrome.windows.windowTypeEnum;
-  focused: boolean;
-  width: number;
-  height: number;
-  left: number;
-  top: number;
-  tabId: number;
-  overhead: { dx: number; dy: number };
-}
-
-function createMultiWindowMockEnv(opts: {
-  windows: MultiWindowSpec[];
-  presets?: Preset[];
-  cachedOverhead?: { dx: number; dy: number };
-  popOutOverhead?: { dx: number; dy: number };
-}) {
-  const workArea: ScreenWorkArea = {
-    availLeft: 0,
-    availTop: 0,
-    availWidth: 1920,
-    availHeight: 1040,
-    systemDpr: 1,
-  };
-  const popOutOverhead = opts.popOutOverhead ?? { dx: 16, dy: 40 };
-
-  const windowsMap = new Map<number, chrome.windows.Window>();
-  const overheadByWinId = new Map<number, { dx: number; dy: number }>();
-  const windowIdByTabId = new Map<number, number>();
-  let nextWindowId = Math.max(...opts.windows.map((w) => w.id), 10) + 1;
-
-  for (const spec of opts.windows) {
-    windowsMap.set(spec.id, {
-      id: spec.id,
-      focused: spec.focused,
-      alwaysOnTop: false,
-      incognito: false,
-      type: spec.type,
-      state: 'normal',
-      width: spec.width,
-      height: spec.height,
-      left: spec.left,
-      top: spec.top,
-      tabs: [{ id: spec.tabId, active: true, windowId: spec.id, url: 'https://example.com' } as chrome.tabs.Tab],
-    });
-    overheadByWinId.set(spec.id, spec.overhead);
-    windowIdByTabId.set(spec.tabId, spec.id);
-  }
-
-  const sessionStore: Record<string, unknown> = {};
-  if (opts.cachedOverhead) {
-    sessionStore.framesize_overhead_cache = { ...opts.cachedOverhead };
-  }
-
-  const presets: Preset[] = opts.presets ?? [
-    { id: 'p1', title: 'Preset 1', width: 800, height: 600, target: 'viewport', icon: 'desktop', alignment: 'center' },
-    { id: 'p2', title: 'Preset 2', width: 900, height: 640, target: 'viewport', icon: 'desktop', alignment: 'center' },
-    { id: 'p3', title: 'Preset 3', width: 1024, height: 768, target: 'viewport', icon: 'desktop', alignment: 'center' },
-    { id: 'p4', title: 'Preset 4', width: 1200, height: 800, target: 'viewport', icon: 'desktop', alignment: 'center' },
-  ];
-  const settings = { ...DEFAULT_SETTINGS, syncEnabled: false };
-  const localStore: Record<string, unknown> = {
-    [STORAGE_KEYS.SYNC_PREF]: false,
-    [STORAGE_KEYS.PRESETS]: presets,
-    [STORAGE_KEYS.SETTINGS]: settings,
-  };
-
-  let commandListener: ((command: string, tab?: chrome.tabs.Tab) => Promise<void> | void) | null = null;
-
-  const localGet = vi.fn().mockImplementation(async (keys?: string | string[]) => {
-    if (Array.isArray(keys)) {
-      const out: Record<string, unknown> = {};
-      for (const k of keys) out[k] = localStore[k];
-      return out;
-    }
-    if (typeof keys === 'string') return { [keys]: localStore[keys] };
-    return { ...localStore };
-  });
-
-  const sessionGet = vi.fn().mockImplementation(async (keys?: string | string[]) => {
-    if (Array.isArray(keys)) {
-      const out: Record<string, unknown> = {};
-      for (const k of keys) out[k] = sessionStore[k];
-      return out;
-    }
-    if (typeof keys === 'string') return { [keys]: sessionStore[keys] };
-    return { ...sessionStore };
-  });
-
-  const sessionSet = vi.fn().mockImplementation(async (items: Record<string, unknown>) => {
-    Object.assign(sessionStore, items);
-  });
-
-  const sessionRemove = vi.fn().mockImplementation(async (keys: string | string[]) => {
-    const list = Array.isArray(keys) ? keys : [keys];
-    for (const k of list) delete sessionStore[k];
-  });
-
-  const windowsGet = vi.fn().mockImplementation(async (windowId: number) => {
-    const win = windowsMap.get(windowId);
-    if (!win) {
-      throw new Error(`No window with id: ${windowId}`);
-    }
-    return { ...win, tabs: win.tabs ? win.tabs.map((t) => ({ ...t })) : undefined };
-  });
-
-  const windowsGetLastFocused = vi
-    .fn()
-    .mockImplementation(async (queryInfo?: chrome.windows.QueryOptions) => {
-      const all = Array.from(windowsMap.values());
-      const allowed = queryInfo?.windowTypes;
-      const filtered = allowed
-        ? all.filter((w) => w.type !== undefined && allowed.includes(w.type))
-        : all;
-      const match = filtered.find((w) => w.focused) ?? filtered[0];
-      if (!match) {
-        throw new Error('No matching window');
-      }
-      return { ...match, tabs: match.tabs ? match.tabs.map((t) => ({ ...t })) : undefined };
-    });
-
-  const windowsUpdate = vi.fn().mockImplementation(async (windowId: number, info: chrome.windows.UpdateInfo) => {
-    const win = windowsMap.get(windowId);
-    if (!win) {
-      throw new Error(`No window with id: ${windowId}`);
-    }
-    const updated: chrome.windows.Window = {
-      ...win,
-      width: info.width ?? win.width,
-      height: info.height ?? win.height,
-      left: info.left ?? win.left,
-      top: info.top ?? win.top,
-      state: info.state ?? win.state,
-    };
-    windowsMap.set(windowId, updated);
-    return { ...updated };
-  });
-
-  const windowsCreate = vi.fn().mockImplementation(async (createData: chrome.windows.CreateData) => {
-    const createdId = nextWindowId++;
-    for (const w of windowsMap.values()) {
-      w.focused = false;
-    }
-
-    let movedTab: chrome.tabs.Tab | undefined;
-    if (createData.tabId !== undefined) {
-      const oldWinId = windowIdByTabId.get(createData.tabId);
-      if (oldWinId !== undefined) {
-        const oldWin = windowsMap.get(oldWinId);
-        if (oldWin?.tabs) {
-          movedTab = oldWin.tabs.find((t) => t.id === createData.tabId);
-          oldWin.tabs = oldWin.tabs.filter((t) => t.id !== createData.tabId);
-        }
-      }
-      windowIdByTabId.set(createData.tabId, createdId);
-    }
-
-    const newTab: chrome.tabs.Tab = {
-      ...(movedTab ?? ({ id: createData.tabId ?? 900, url: 'https://example.com' } as chrome.tabs.Tab)),
-      active: true,
-      windowId: createdId,
-    };
-
-    const created: chrome.windows.Window = {
-      id: createdId,
-      focused: createData.focused ?? true,
-      alwaysOnTop: false,
-      incognito: false,
-      type: (createData.type as chrome.windows.windowTypeEnum) ?? 'popup',
-      state: 'normal',
-      width: createData.width ?? 800,
-      height: createData.height ?? 600,
-      left: createData.left ?? 100,
-      top: createData.top ?? 100,
-      tabs: [newTab],
-    };
-    windowsMap.set(createdId, created);
-    overheadByWinId.set(createdId, popOutOverhead);
-    return { ...created, tabs: [newTab] };
-  });
-
-  const tabsSendMessage = vi.fn().mockImplementation(async (tid: number, msg: { type: string }) => {
-    if (msg.type === 'QUERY_PAGE_METRICS') {
-      const winId = windowIdByTabId.get(tid);
-      const win = winId !== undefined ? windowsMap.get(winId) : undefined;
-      const oh = (winId !== undefined ? overheadByWinId.get(winId) : undefined) ?? { dx: 16, dy: 88 };
-      const metrics: ViewportMetrics = {
-        innerWidth: Math.max(100, (win?.width ?? 1280) - oh.dx),
-        innerHeight: Math.max(100, (win?.height ?? 800) - oh.dy),
-        screen: workArea,
-      };
-      return metrics;
-    }
-    return { ok: true };
-  });
-
-  const chromeMock = {
-    storage: {
-      local: { get: localGet, set: vi.fn() },
-      session: { get: sessionGet, set: sessionSet, remove: sessionRemove },
-    },
-    windows: {
-      get: windowsGet,
-      getLastFocused: windowsGetLastFocused,
-      update: windowsUpdate,
-      create: windowsCreate,
-      onRemoved: { addListener: vi.fn() },
-    },
-    tabs: {
-      sendMessage: tabsSendMessage,
-      getZoom: vi.fn().mockResolvedValue(1),
-      setZoom: vi.fn().mockResolvedValue(undefined),
-      onRemoved: { addListener: vi.fn() },
-    },
-    system: {
-      display: {
-        getInfo: vi.fn().mockResolvedValue([
-          {
-            isPrimary: true,
-            isEnabled: true,
-            bounds: { left: 0, top: 0, width: 1920, height: 1040 },
-            workArea: { left: 0, top: 0, width: 1920, height: 1040 },
-            displayZoomFactor: 1,
-          },
-        ]),
-      },
-    },
-    runtime: {
-      onInstalled: { addListener: vi.fn() },
-      onMessage: { addListener: vi.fn() },
-    },
-    commands: {
-      onCommand: {
-        addListener: vi.fn((fn: (cmd: string, tab?: chrome.tabs.Tab) => Promise<void> | void) => {
-          commandListener = fn;
-        }),
-      },
-    },
-  };
-
-  const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
-  delete g.browser;
-  g.chrome = chromeMock;
-
-  return {
-    windowsMap,
-    sessionStore,
-    getCommandListener: () => commandListener,
-    spies: {
-      windowsGet,
-      windowsGetLastFocused,
-      windowsUpdate,
-      windowsCreate,
-      sessionSet,
-    },
-  };
-}
+const MULTI_WINDOW_PRESETS: Preset[] = [
+  { id: 'p1', title: 'Preset 1', width: 800, height: 600, target: 'viewport', icon: 'desktop', alignment: 'center' },
+  { id: 'p2', title: 'Preset 2', width: 900, height: 640, target: 'viewport', icon: 'desktop', alignment: 'center' },
+  { id: 'p3', title: 'Preset 3', width: 1024, height: 768, target: 'viewport', icon: 'desktop', alignment: 'center' },
+  { id: 'p4', title: 'Preset 4', width: 1200, height: 800, target: 'viewport', icon: 'desktop', alignment: 'center' },
+];
 
 describe('multi-window popup targeting and pop-out dimension reporting', () => {
   afterEach(() => {
@@ -757,7 +640,8 @@ describe('multi-window popup targeting and pop-out dimension reporting', () => {
     'global commands operate on focused popup window ($label) without mutating unfocused normal window or normal overhead cache',
     async ({ passTab }) => {
       const normalOverhead = { dx: 16, dy: 88 };
-      const env = createMultiWindowMockEnv({
+      const env = createMockChromeEnv({
+        presets: MULTI_WINDOW_PRESETS,
         cachedOverhead: normalOverhead,
         windows: [
           {
@@ -805,15 +689,21 @@ describe('multi-window popup targeting and pop-out dimension reporting', () => {
         expect(env.windowsMap.get(2)?.height).toBe(expectedH);
       }
 
-      // rotate-window (viewport 1200x800 -> 800x1200, window 816x1240)
+      // rotate-window (viewport 1200x800 -> 800x1200): exceeds workArea maxContentH (1040 - 40 = 1000)
+      // with default autoZoomOversized: true, so tab 202 auto-zooms to floor(1000/1200 * 100)/100 = 0.83
+      // and window fits inside workArea at round(800*0.83)+16 = 680 x round(1200*0.83)+40 = 1036.
       await listener!('rotate-window', popupTab);
-      expect(env.windowsMap.get(2)?.width).toBe(816);
-      expect(env.windowsMap.get(2)?.height).toBe(1240);
+      expect(env.zoomByTabId.get(202)).toBe(0.83);
+      expect(env.sessionStore.framesize_auto_zoom_tab_202).toBe(1);
+      expect(env.windowsMap.get(2)?.width).toBe(680);
+      expect(env.windowsMap.get(2)?.height).toBe(1036);
 
-      // undo-resize restores back to 1216x840
+      // undo-resize restores popup window back to 1216x840, restores tab zoom to 1, and clears auto-zoom origin
       await listener!('undo-resize', popupTab);
       expect(env.windowsMap.get(2)?.width).toBe(1216);
       expect(env.windowsMap.get(2)?.height).toBe(840);
+      expect(env.zoomByTabId.get(202)).toBe(1);
+      expect(env.sessionStore.framesize_auto_zoom_tab_202).toBeUndefined();
 
       // center-window centers popup (1920 - 1216) / 2 = 352, (1040 - 840) / 2 = 100
       env.windowsMap.get(2)!.left = 10;
@@ -829,6 +719,7 @@ describe('multi-window popup targeting and pop-out dimension reporting', () => {
       expect(env.windowsMap.get(1)?.height).toBe(900);
       expect(env.windowsMap.get(1)?.left).toBe(50);
       expect(env.windowsMap.get(1)?.top).toBe(40);
+      expect(env.zoomByTabId.get(101)).toBe(1);
 
       // Normal-window overhead cache was never overwritten by popup metrics
       expect(env.sessionStore.framesize_overhead_cache).toEqual(normalOverhead);
@@ -837,7 +728,7 @@ describe('multi-window popup targeting and pop-out dimension reporting', () => {
 
   it('applyResize with popOut: true returns windowId and dimensions of the newly created popup window', async () => {
     const normalOverhead = { dx: 16, dy: 88 };
-    const env = createMultiWindowMockEnv({
+    const env = createMockChromeEnv({
       cachedOverhead: normalOverhead,
       popOutOverhead: { dx: 16, dy: 40 },
       windows: [
@@ -880,7 +771,8 @@ describe('multi-window popup targeting and pop-out dimension reporting', () => {
   });
 
   it('falls back cleanly when a stale windowId is provided and avoids mutating devtools windows', async () => {
-    const env = createMultiWindowMockEnv({
+    const env = createMockChromeEnv({
+      presets: MULTI_WINDOW_PRESETS,
       windows: [
         {
           id: 3,
