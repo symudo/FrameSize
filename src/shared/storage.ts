@@ -91,7 +91,14 @@ function sanitizePreset(raw: unknown): Preset | null {
   };
 }
 
-function sanitizeSettings(raw: unknown): Settings {
+export function sanitizePresets(raw: unknown): Preset[] {
+  if (!Array.isArray(raw)) {
+    return DEFAULT_PRESETS.map((p) => ({ ...p }));
+  }
+  return raw.map(sanitizePreset).filter((p): p is Preset => p !== null);
+}
+
+export function sanitizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const obj = raw as Record<string, unknown>;
 
@@ -198,10 +205,7 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
       ? syncData[KEY_SETTINGS]
       : localData[KEY_SETTINGS];
 
-  const rawPresets = Array.isArray(rawPresetsCandidate) ? rawPresetsCandidate : null;
-  const presets = rawPresets
-    ? rawPresets.map(sanitizePreset).filter((p): p is Preset => p !== null)
-    : DEFAULT_PRESETS.map((p) => ({ ...p }));
+  const presets = sanitizePresets(rawPresetsCandidate);
 
   const settings = sanitizeSettings(rawSettingsCandidate);
   settings.syncEnabled = useSync;

@@ -2,15 +2,107 @@ import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
-import { loadAppData, STORAGE_KEYS } from '../shared/storage';
+import {
+  loadAppData,
+  sanitizePresets,
+  sanitizeSettings,
+  STORAGE_KEYS,
+} from '../shared/storage';
 import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
 
+export interface ContentStorageState {
+  getSettings: () => Settings;
+  setSettings: (next: Settings) => void;
+  setPresets: (next: Preset[]) => void;
+  refreshState: () => Promise<void> | void;
+  hasSyncStorage: () => boolean;
+  isHydrated?: () => boolean;
+}
+
+function isPlainObject(val: unknown): val is Record<string, unknown> {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+export function createContentStorageChangeHandler(state: ContentStorageState) {
+  return (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
+    const settingsChange = changes[STORAGE_KEYS.SETTINGS];
+    const presetsChange = changes[STORAGE_KEYS.PRESETS];
+
+    if (state.isHydrated && !state.isHydrated()) {
+      const isRelevantChange =
+        (areaName === 'local' &&
+          Boolean(changes[STORAGE_KEYS.SYNC_PREF] || settingsChange || presetsChange)) ||
+        (areaName === 'sync' && Boolean(settingsChange || presetsChange));
+      if (isRelevantChange) {
+        void state.refreshState();
+      }
+      return;
+    }
+
+    const currentSettings = state.getSettings();
+
+    if (areaName === 'local' && changes[STORAGE_KEYS.SYNC_PREF]) {
+      const rawSyncPref = changes[STORAGE_KEYS.SYNC_PREF].newValue;
+      const nextSyncEnabled =
+        typeof rawSyncPref === 'boolean' ? rawSyncPref : DEFAULT_SETTINGS.syncEnabled;
+      if (nextSyncEnabled !== currentSettings.syncEnabled) {
+        if (settingsChange && isPlainObject(settingsChange.newValue)) {
+          const nextSettings = sanitizeSettings(settingsChange.newValue);
+          nextSettings.syncEnabled = nextSyncEnabled;
+          state.setSettings(nextSettings);
+        } else {
+          state.setSettings({ ...currentSettings, syncEnabled: nextSyncEnabled });
+        }
+        if (presetsChange && Array.isArray(presetsChange.newValue)) {
+          state.setPresets(sanitizePresets(presetsChange.newValue));
+        }
+        void state.refreshState();
+        return;
+      }
+    }
+
+    const activeSyncEnabled = state.getSettings().syncEnabled;
+    const authoritativeArea = activeSyncEnabled && state.hasSyncStorage() ? 'sync' : 'local';
+    if (areaName !== authoritativeArea) {
+      return;
+    }
+
+    const hasInvalidSettings = settingsChange !== undefined && !isPlainObject(settingsChange.newValue);
+    const hasInvalidPresets = presetsChange !== undefined && !Array.isArray(presetsChange.newValue);
+    if (hasInvalidSettings || hasInvalidPresets) {
+      void state.refreshState();
+      return;
+    }
+
+    if (settingsChange) {
+      const nextSettings = sanitizeSettings(settingsChange.newValue);
+      nextSettings.syncEnabled = activeSyncEnabled;
+      state.setSettings(nextSettings);
+    }
+
+    if (presetsChange) {
+      state.setPresets(sanitizePresets(presetsChange.newValue));
+    }
+  };
+}
+
 // 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
-const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
-if (window === window.top && !winGuard.__framesizeContentLoaded) {
+const winGuard =
+  typeof window !== 'undefined'
+    ? (window as unknown as { __framesizeContentLoaded?: boolean })
+    : null;
+if (
+  typeof window !== 'undefined' &&
+  winGuard &&
+  window === window.top &&
+  !winGuard.__framesizeContentLoaded
+) {
   winGuard.__framesizeContentLoaded = true;
   let settings: Settings = { ...DEFAULT_SETTINGS };
   let presets: Preset[] = [];
+  let settingsVersion = 0;
+  let presetsVersion = 0;
+  let hasHydrated = false;
   let hostEl: HTMLDivElement | null = null;
   let tooltipEl: HTMLDivElement | null = null;
   let vpItemEl: HTMLSpanElement | null = null;
@@ -212,10 +304,17 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   };
 
   const refreshState = async () => {
+    const targetSettingsVersion = ++settingsVersion;
+    const targetPresetsVersion = ++presetsVersion;
     try {
       const data = await loadAppData();
-      settings = data.settings;
-      presets = data.presets;
+      if (targetSettingsVersion === settingsVersion) {
+        settings = data.settings;
+        hasHydrated = true;
+      }
+      if (targetPresetsVersion === presetsVersion) {
+        presets = data.presets;
+      }
     } catch {
       // ignore if extension context invalidated
     }
@@ -288,10 +387,21 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   });
 
   if (ext.storage?.onChanged) {
-    ext.storage.onChanged.addListener((changes) => {
-      if (changes[STORAGE_KEYS.SETTINGS] || changes[STORAGE_KEYS.PRESETS]) {
-        void refreshState();
-      }
-    });
+    ext.storage.onChanged.addListener(
+      createContentStorageChangeHandler({
+        getSettings: () => settings,
+        setSettings: (next) => {
+          settingsVersion += 1;
+          settings = next;
+        },
+        setPresets: (next) => {
+          presetsVersion += 1;
+          presets = next;
+        },
+        refreshState,
+        hasSyncStorage: () => Boolean(ext.storage?.sync),
+        isHydrated: () => hasHydrated,
+      })
+    );
   }
 }

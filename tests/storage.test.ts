@@ -477,6 +477,27 @@ describe('storage read optimization', () => {
     expect(data.settings.syncEnabled).toBe(true);
   });
 
+  it('falls back to local data in loadSettings when sync.get rejects while KEY_SYNC_PREF is true', async () => {
+    const localGet = vi.fn().mockResolvedValue({
+      [STORAGE_KEYS.SYNC_PREF]: true,
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, tooltipPosition: 'top-left' },
+    });
+    const syncGet = vi.fn().mockRejectedValue(new Error('sync unavailable'));
+    installMockChrome({
+      local: { get: localGet, set: vi.fn() },
+      sync: { get: syncGet, set: vi.fn() },
+    });
+
+    vi.resetModules();
+    const { loadSettings } = await import('../src/shared/storage');
+    const settings = await loadSettings();
+
+    expect(localGet).toHaveBeenCalledTimes(1);
+    expect(syncGet).toHaveBeenCalledTimes(1);
+    expect(settings.tooltipPosition).toBe('top-left');
+    expect(settings.syncEnabled).toBe(true);
+  });
+
   it('falls back to local data when sync.get rejects', async () => {
     const localGet = vi.fn().mockResolvedValue({
       [STORAGE_KEYS.SYNC_PREF]: true,
