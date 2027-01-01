@@ -39,6 +39,23 @@ export function measureHorizontalOverflowPx(doc: Document = document): number {
 export interface OverflowScanResult {
   elements: Set<Element>;
   shadowRoots: Set<ShadowRoot>;
+  anyInViewport?: boolean;
+}
+
+function isRectInViewport(
+  rect: DOMRect,
+  viewportWidth: number,
+  viewportHeight: number
+): boolean {
+  if (viewportWidth <= 0 || viewportHeight <= 0) {
+    return true;
+  }
+  return (
+    rect.bottom > 0 &&
+    rect.top < viewportHeight &&
+    rect.right > 0 &&
+    rect.left < viewportWidth
+  );
 }
 
 function isZeroOpacity(opacity: string | undefined): boolean {
@@ -95,10 +112,13 @@ export function collectOverflowingElements(
   }
 
   const clientWidth = docEl?.clientWidth ?? win.innerWidth;
+  const viewportWidth = docEl?.clientWidth || win.innerWidth || 0;
+  const viewportHeight = docEl?.clientHeight || win.innerHeight || 0;
   const scrollLeft = win.scrollX || docEl?.scrollLeft || 0;
   const getStyle = win.getComputedStyle.bind(win);
   const docStyle = docEl ? getStyle(docEl) : null;
   const isRtl = docStyle?.direction === 'rtl';
+  let anyInViewport = false;
 
   const walk = (
     el: Element,
@@ -140,6 +160,9 @@ export function collectOverflowingElements(
         const overflows = isRtl ? left < -1 : right > clientWidth + 1;
         if (overflows) {
           elements.add(el);
+          if (!anyInViewport && isRectInViewport(rect, viewportWidth, viewportHeight)) {
+            anyInViewport = true;
+          }
           if (currentShadowRoot) {
             shadowRoots.add(currentShadowRoot);
           }
@@ -187,11 +210,12 @@ export function collectOverflowingElements(
     }
   }
 
-  return { elements, shadowRoots };
+  return { elements, shadowRoots, anyInViewport };
 }
 
 export interface OverflowHighlighter {
   isActive: () => boolean;
+  getMatchCount: () => number;
   apply: () => boolean;
   clear: () => void;
   toggle: () => boolean;
@@ -231,6 +255,7 @@ export function createOverflowHighlighter(
   const debounceMs = options.debounceMs ?? 120;
 
   let active = false;
+  let matchCount = 0;
   let highlightedElementRefs = new Set<WeakRef<Element>>();
   let styledShadowRootRefs = new Set<WeakRef<ShadowRoot>>();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -290,11 +315,13 @@ export function createOverflowHighlighter(
     }
     styledShadowRootRefs.clear();
 
+    matchCount = 0;
     active = false;
   };
 
-  const apply = (): boolean => {
+  const applyInternal = (allowScroll: boolean): boolean => {
     cancelScheduledSync();
+    const wasActive = active;
 
     // Read phase: measure and collect all overflowing elements without mutating DOM
     const overflowPx = measureHorizontalOverflowPx(doc);
@@ -303,8 +330,15 @@ export function createOverflowHighlighter(
       return false;
     }
 
-    const { elements: nextElements, shadowRoots: nextShadowRoots } =
-      collectOverflowingElements(doc, win);
+    const {
+      elements: nextElements,
+      shadowRoots: nextShadowRoots,
+      anyInViewport,
+    } = collectOverflowingElements(doc, win);
+    if (nextElements.size === 0) {
+      clear();
+      return false;
+    }
 
     const prevShadowRoots = derefLive(styledShadowRootRefs);
     const prevElements = derefLive(highlightedElementRefs);
@@ -333,9 +367,27 @@ export function createOverflowHighlighter(
     }
     highlightedElementRefs = toWeakRefs(nextElements);
 
+    matchCount = nextElements.size;
     active = true;
+
+    if (allowScroll && !wasActive && !anyInViewport) {
+      const firstMatch = nextElements.values().next().value;
+      if (firstMatch && typeof firstMatch.scrollIntoView === 'function') {
+        const prefersReducedMotion =
+          typeof win.matchMedia === 'function' &&
+          Boolean(win.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+        firstMatch.scrollIntoView({
+          behavior: prefersReducedMotion ? 'auto' : 'smooth',
+          block: 'center',
+          inline: 'nearest',
+        });
+      }
+    }
+
     return true;
   };
+
+  const apply = (): boolean => applyInternal(true);
 
   const toggle = (): boolean => {
     if (active) {
@@ -358,7 +410,7 @@ export function createOverflowHighlighter(
       const runApply = () => {
         rafId = null;
         if (!active) return;
-        apply();
+        applyInternal(false);
       };
       if (typeof win.requestAnimationFrame === 'function') {
         rafId = win.requestAnimationFrame(runApply);
@@ -370,6 +422,7 @@ export function createOverflowHighlighter(
 
   return {
     isActive: () => active,
+    getMatchCount: () => matchCount,
     apply,
     clear,
     toggle,

@@ -355,6 +355,10 @@ async function finalizeCurrentDimensions(params: {
     isRestrictedPage: pageStatus === 'restricted',
     horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
+    overflowMatchCount:
+      metrics && metrics.overflowHighlightActive && typeof metrics.overflowMatchCount === 'number'
+        ? Math.max(0, Math.round(metrics.overflowMatchCount))
+        : 0,
   };
 }
 
@@ -693,6 +697,12 @@ export async function applyResize(
     isRestrictedPage: finalPageStatus === 'restricted',
     horizontalOverflowPx: latestMetrics ? (latestMetrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: latestMetrics ? Boolean(latestMetrics.overflowHighlightActive) : false,
+    overflowMatchCount:
+      latestMetrics &&
+      latestMetrics.overflowHighlightActive &&
+      typeof latestMetrics.overflowMatchCount === 'number'
+        ? Math.max(0, Math.round(latestMetrics.overflowMatchCount))
+        : 0,
   };
 }
 

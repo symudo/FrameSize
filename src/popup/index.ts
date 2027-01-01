@@ -290,8 +290,10 @@ function updateMetricsUI(dims: CurrentDimensions): void {
 
   const overflowPill = $<HTMLButtonElement>('overflow-pill');
   const overflowPx = dims.horizontalOverflowPx ?? 0;
+  const overflowMatchCount = dims.overflowMatchCount ?? 0;
   const hasOverflow = pageStatus === 'ready' && overflowPx > 0;
-  const isHighlightActive = hasOverflow && Boolean(dims.overflowHighlightActive);
+  const isHighlightActive =
+    hasOverflow && Boolean(dims.overflowHighlightActive) && overflowMatchCount > 0;
   if (hasOverflow) {
     const textEl = document.createElement('span');
     textEl.textContent = `+${overflowPx}px`;
@@ -303,7 +305,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   overflowPill.classList.toggle('active', isHighlightActive);
   overflowPill.setAttribute('aria-pressed', String(isHighlightActive));
   const overflowLabel = isHighlightActive
-    ? t('overflowHighlightActiveTitle')
+    ? t('overflowHighlightActiveTitle').replace('{count}', String(overflowMatchCount))
     : t('overflowDetectedTitle');
   overflowPill.title = hasOverflow ? overflowLabel : '';
   overflowPill.setAttribute('aria-label', hasOverflow ? `${overflowLabel} (+${overflowPx}px)` : '');
@@ -637,6 +639,9 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('overflow-pill').addEventListener('click', async () => {
     try {
+      const wasHighlightActive =
+        Boolean(currentDims?.overflowHighlightActive) &&
+        (currentDims?.overflowMatchCount ?? 0) > 0;
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
@@ -644,11 +649,15 @@ function bindEvents(): void {
         windowId,
       });
       updateMetricsUI(dims);
-      showToast(
-        dims.overflowHighlightActive
-          ? t('overflowHighlightOnToast')
-          : t('overflowHighlightOffToast')
-      );
+      const matchCount = dims.overflowMatchCount ?? 0;
+      const isNowActive = Boolean(dims.overflowHighlightActive) && matchCount > 0;
+      if (isNowActive) {
+        showToast(t('overflowHighlightOnToast').replace('{count}', String(matchCount)));
+      } else if (!wasHighlightActive && (dims.horizontalOverflowPx ?? 0) > 0) {
+        showToast(t('overflowHighlightEmptyToast'));
+      } else {
+        showToast(t('overflowHighlightOffToast'));
+      }
     } catch (err) {
       showErrorToast(err);
     }

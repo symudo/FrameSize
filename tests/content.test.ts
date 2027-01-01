@@ -1822,6 +1822,7 @@ describe('content HUD visibility and animation frame lifecycle', () => {
       },
       horizontalOverflowPx: 0,
       overflowHighlightActive: false,
+      overflowMatchCount: 0,
     });
 
     env.setHidden(false);

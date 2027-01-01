@@ -757,6 +757,7 @@ describe('popup startup parallelization', () => {
     const toggledDims: CurrentDimensions = {
       ...initialDims,
       overflowHighlightActive: true,
+      overflowMatchCount: 2,
     };
 
     const sendMessage = vi.fn().mockImplementation(async (msg: { type: string }) => {

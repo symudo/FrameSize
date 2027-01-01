@@ -69,6 +69,7 @@ export interface ViewportMetrics {
   screen: ScreenWorkArea;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  overflowMatchCount?: number;
 }
 
 export interface FrameOverhead {
@@ -102,6 +103,7 @@ export interface CurrentDimensions {
   isRestrictedPage: boolean;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  overflowMatchCount?: number;
 }
 
 export interface ResizePayload {

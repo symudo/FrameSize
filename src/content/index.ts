@@ -138,6 +138,7 @@ if (
       screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
       horizontalOverflowPx,
       overflowHighlightActive: overflowHighlighter.isActive(),
+      overflowMatchCount: overflowHighlighter.getMatchCount(),
     };
   };
 
