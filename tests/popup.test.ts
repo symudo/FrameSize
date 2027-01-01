@@ -610,6 +610,213 @@ describe('popup startup parallelization', () => {
     expect(srDescs).toHaveLength(1);
     expect(srDescs[0].textContent).toContain('In-page shortcuts are off');
   });
+
+  it('shows overflow pill when horizontalOverflowPx > 0 and toggles highlights on click', async () => {
+    const elements = new Map<string, ReturnType<typeof createFakeElement>>();
+    const listeners = new Map<string, Map<string, () => Promise<void> | void>>();
+    const getEl = (id: string) => {
+      if (!elements.has(id)) {
+        const el = createFakeElement();
+        el.addEventListener = vi.fn((event: string, cb: () => Promise<void> | void) => {
+          if (!listeners.has(id)) listeners.set(id, new Map());
+          listeners.get(id)!.set(event, cb);
+        });
+        elements.set(id, el);
+      }
+      return elements.get(id)!;
+    };
+
+    const initialDims: CurrentDimensions = {
+      windowId: 7,
+      windowWidth: 400,
+      windowHeight: 800,
+      viewportWidth: 384,
+      viewportHeight: 712,
+      zoom: 1,
+      canUndo: false,
+      pageStatus: 'ready',
+      isRestrictedPage: false,
+      horizontalOverflowPx: 48,
+      overflowHighlightActive: false,
+    };
+
+    const toggledDims: CurrentDimensions = {
+      ...initialDims,
+      overflowHighlightActive: true,
+    };
+
+    const sendMessage = vi.fn().mockImplementation(async (msg: { type: string }) => {
+      if (msg.type === 'GET_CURRENT_DIMENSIONS') {
+        return { ok: true, data: initialDims };
+      }
+      if (msg.type === 'TOGGLE_OVERFLOW_HIGHLIGHT') {
+        return { ok: true, data: toggledDims };
+      }
+      return { ok: true, data: initialDims };
+    });
+
+    const g = globalThis as unknown as {
+      chrome?: unknown;
+      browser?: unknown;
+      window?: unknown;
+      document?: unknown;
+    };
+    delete g.browser;
+    g.chrome = {
+      storage: {
+        local: {
+          get: vi.fn().mockResolvedValue({
+            [STORAGE_KEYS.SYNC_PREF]: false,
+            [STORAGE_KEYS.PRESETS]: [],
+            [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, language: 'en', syncEnabled: false },
+          }),
+          set: vi.fn(),
+        },
+      },
+      windows: {
+        getCurrent: vi.fn().mockResolvedValue({ id: 7 }),
+      },
+      runtime: {
+        sendMessage,
+        openOptionsPage: vi.fn(),
+      },
+    };
+    g.window = {
+      screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
+      devicePixelRatio: 1,
+      close: vi.fn(),
+      setTimeout: globalThis.setTimeout.bind(globalThis),
+      clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    };
+    g.document = {
+      documentElement: { lang: '' },
+      getElementById: vi.fn(() => null),
+      createElement: vi.fn((tag: string) => createFakeElement(tag)),
+      createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag)),
+      addEventListener: vi.fn(),
+      querySelectorAll: vi.fn(() => []),
+      activeElement: null,
+    };
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    (g.document as { getElementById: ReturnType<typeof vi.fn> }).getElementById.mockImplementation(
+      (id: string) => getEl(id)
+    );
+
+    await init();
+
+    const pill = getEl('overflow-pill');
+    expect(pill.classList.contains('hidden')).toBe(false);
+    expect(pill.classList.contains('active')).toBe(false);
+    expect(pill.children).toHaveLength(2);
+    const [iconChild, textChild] = pill.children as Array<{
+      tagName: string;
+      textContent: string;
+      setAttribute: ReturnType<typeof vi.fn>;
+    }>;
+    expect(iconChild.tagName).toBe('SVG');
+    expect(iconChild.setAttribute).toHaveBeenCalledWith('aria-hidden', 'true');
+    expect(textChild.textContent).toBe('+48px');
+    expect(textChild.textContent).not.toContain('⚠');
+    expect(pill.setAttribute).toHaveBeenCalledWith('aria-pressed', 'false');
+
+    const clickHandler = listeners.get('overflow-pill')?.get('click');
+    expect(clickHandler).toBeTypeOf('function');
+    await clickHandler!();
+
+    expect(sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+        windowId: 7,
+      })
+    );
+    expect(pill.classList.contains('hidden')).toBe(false);
+    expect(pill.classList.contains('active')).toBe(true);
+    expect(pill.setAttribute).toHaveBeenCalledWith('aria-pressed', 'true');
+  });
+
+  it.each(['restricted', 'needs-reload'] as const)(
+    'hides overflow pill on %s pages',
+    async (pageStatus) => {
+      const elements = new Map<string, ReturnType<typeof createFakeElement>>();
+      const getEl = (id: string) => {
+        if (!elements.has(id)) {
+          elements.set(id, createFakeElement());
+        }
+        return elements.get(id)!;
+      };
+
+      const dims: CurrentDimensions = {
+        windowId: 7,
+        windowWidth: 1000,
+        windowHeight: 700,
+        viewportWidth: null,
+        viewportHeight: null,
+        zoom: 1,
+        canUndo: false,
+        pageStatus,
+        isRestrictedPage: pageStatus === 'restricted',
+        horizontalOverflowPx: 32,
+        overflowHighlightActive: true,
+      };
+
+      const g = globalThis as unknown as {
+        chrome?: unknown;
+        browser?: unknown;
+        window?: unknown;
+        document?: unknown;
+      };
+      delete g.browser;
+      g.chrome = {
+        storage: {
+          local: {
+            get: vi.fn().mockResolvedValue({
+              [STORAGE_KEYS.SYNC_PREF]: false,
+              [STORAGE_KEYS.PRESETS]: [],
+              [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, language: 'en', syncEnabled: false },
+            }),
+            set: vi.fn(),
+          },
+        },
+        windows: {
+          getCurrent: vi.fn().mockResolvedValue({ id: 7 }),
+        },
+        runtime: {
+          sendMessage: vi.fn().mockResolvedValue({ ok: true, data: dims }),
+          openOptionsPage: vi.fn(),
+        },
+      };
+      g.window = {
+        screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
+        devicePixelRatio: 1,
+        close: vi.fn(),
+        setTimeout: globalThis.setTimeout.bind(globalThis),
+        clearTimeout: globalThis.clearTimeout.bind(globalThis),
+      };
+      g.document = {
+        documentElement: { lang: '' },
+        getElementById: vi.fn(() => null),
+        createElement: vi.fn((tag: string) => createFakeElement(tag)),
+        createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag)),
+        addEventListener: vi.fn(),
+        querySelectorAll: vi.fn(() => []),
+        activeElement: null,
+      };
+
+      vi.resetModules();
+      const { init } = await import('../src/popup/index');
+      (g.document as { getElementById: ReturnType<typeof vi.fn> }).getElementById.mockImplementation(
+        (id: string) => getEl(id)
+      );
+
+      await init();
+
+      const pill = getEl('overflow-pill');
+      expect(pill.classList.contains('hidden')).toBe(true);
+      expect(pill.classList.contains('active')).toBe(false);
+    }
+  );
 });
 
 describe('popup semantic buttons, aria-pressed sync, and keyboard focus', () => {

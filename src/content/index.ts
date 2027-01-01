@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
+import { createUiIcon } from '../shared/icons';
 import {
   loadAppData,
   sanitizePresets,
@@ -9,6 +10,11 @@ import {
   STORAGE_KEYS,
 } from '../shared/storage';
 import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
+import {
+  createOverflowHighlighter,
+  measureHorizontalOverflowPx,
+  TOOLTIP_HOST_ID,
+} from './overflow';
 
 export interface ContentStorageState {
   getSettings: () => Settings;
@@ -98,6 +104,7 @@ if (
   !winGuard.__framesizeContentLoaded
 ) {
   winGuard.__framesizeContentLoaded = true;
+
   let settings: Settings = { ...DEFAULT_SETTINGS };
   let presets: Preset[] = [];
   let settingsVersion = 0;
@@ -111,27 +118,38 @@ if (
   let sepEl: HTMLSpanElement | null = null;
   let winItemEl: HTMLSpanElement | null = null;
   let winValEl: HTMLSpanElement | null = null;
+  let overflowEl: HTMLSpanElement | null = null;
+  let overflowValEl: HTMLSpanElement | null = null;
   let hideTimer: number | null = null;
   let showRafId: number | null = null;
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
   let isReady = false;
+  const overflowHighlighter = createOverflowHighlighter();
 
-  const getMetrics = (): ViewportMetrics => ({
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
-  });
+  const getMetrics = (): ViewportMetrics => {
+    const horizontalOverflowPx = measureHorizontalOverflowPx();
+    if (horizontalOverflowPx <= 0 && overflowHighlighter.isActive()) {
+      overflowHighlighter.clear();
+    }
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
+      horizontalOverflowPx,
+      overflowHighlightActive: overflowHighlighter.isActive(),
+    };
+  };
 
   const ensureTooltipDom = (): HTMLDivElement => {
     if (tooltipEl && hostEl && document.documentElement.contains(hostEl)) {
       return tooltipEl;
     }
 
-    document.getElementById('framesize-tooltip-host')?.remove();
+    document.getElementById(TOOLTIP_HOST_ID)?.remove();
 
     hostEl = document.createElement('div');
-    hostEl.id = 'framesize-tooltip-host';
+    hostEl.id = TOOLTIP_HOST_ID;
     hostEl.style.all = 'initial';
     hostEl.style.position = 'fixed';
     hostEl.style.zIndex = '2147483647';
@@ -140,6 +158,11 @@ if (
     const shadow = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
+      :host {
+        --fs-warn-bg: rgba(245, 158, 11, 0.15);
+        --fs-warn-fg: #fcd34d;
+        --fs-warn-border: rgba(251, 191, 36, 0.32);
+      }
       .fs-tip {
         position: fixed;
         display: flex;
@@ -207,6 +230,26 @@ if (
         height: 14px;
         background: rgba(255, 255, 255, 0.16);
       }
+      .fs-overflow {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 6px;
+        border-radius: 4px;
+        background: var(--fs-warn-bg);
+        border: 1px solid var(--fs-warn-border);
+        color: var(--fs-warn-fg);
+        font-size: 10px;
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+      .fs-overflow svg {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
+      }
     `;
 
     tooltipEl = document.createElement('div');
@@ -235,7 +278,14 @@ if (
     winValEl.className = 'fs-val';
     winItemEl.append(winLabel, winValEl);
 
-    tooltipEl.append(vpItemEl, sepEl, winItemEl);
+    overflowEl = document.createElement('span');
+    overflowEl.className = 'fs-overflow';
+    overflowEl.style.display = 'none';
+    const overflowIcon = createUiIcon('warning');
+    overflowValEl = document.createElement('span');
+    overflowEl.append(overflowIcon, overflowValEl);
+
+    tooltipEl.append(vpItemEl, sepEl, winItemEl, overflowEl);
 
     shadow.appendChild(style);
     shadow.appendChild(tooltipEl);
@@ -286,6 +336,13 @@ if (
     if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
     if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
 
+    const overflowPx = measureHorizontalOverflowPx();
+    overflowHighlighter.scheduleSync();
+    if (overflowEl && overflowValEl) {
+      overflowValEl.textContent = overflowPx > 0 ? `+${overflowPx}px` : '';
+      overflowEl.style.display = overflowPx > 0 ? 'inline-flex' : 'none';
+    }
+
     cancelPendingShowFrame();
     showRafId = requestAnimationFrame(() => {
       showRafId = null;
@@ -316,7 +373,7 @@ if (
         presets = data.presets;
       }
     } catch {
-      // ignore if extension context invalidated
+      overflowHighlighter.clear();
     }
   };
 
@@ -341,10 +398,17 @@ if (
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
       if (document.hidden) return;
+      if (!settings.tooltipEnabled) {
+        overflowHighlighter.scheduleSync();
+      }
       showTooltip();
     },
     { passive: true }
   );
+
+  window.addEventListener('pagehide', () => {
+    overflowHighlighter.clear();
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
@@ -376,9 +440,17 @@ if (
       sendResponse(getMetrics());
       return false;
     }
+    if (message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
+      overflowHighlighter.toggle();
+      sendResponse(getMetrics());
+      return false;
+    }
     if (message.type === 'SHOW_TOOLTIP_HINT') {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
+      if (!settings.tooltipEnabled) {
+        overflowHighlighter.scheduleSync();
+      }
       showTooltip(message.windowWidth, message.windowHeight);
       sendResponse({ ok: true });
       return false;

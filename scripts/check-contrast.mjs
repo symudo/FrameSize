@@ -142,6 +142,8 @@ const CHECK_SPECS = [
       { label: 'warn-fg on warn-bg over surface-hover', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--surface-hover' }, min: 4.5 },
       { label: 'warn-fg on warn-bg over active row (accent-soft over bg)', fg: '--warn-fg', bg: { color: '--warn-bg', over: { color: '--accent-soft', over: '--bg' } }, min: 4.5 },
       { label: 'warn-fg on warn-bg over active row (accent-soft over surface)', fg: '--warn-fg', bg: { color: '--warn-bg', over: { color: '--accent-soft', over: '--surface' } }, min: 4.5 },
+      { label: 'error-fg on error-bg over bg', fg: '--error-fg', bg: { color: '--error-bg', over: '--bg' }, min: 4.5 },
+      { label: 'error-fg on error-bg over surface', fg: '--error-fg', bg: { color: '--error-bg', over: '--surface' }, min: 4.5 },
       { label: 'toast-fg on toast-bg over bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--bg' }, min: 4.5 },
       { label: 'border-strong on surface (UI boundary)', fg: '--border-strong', bg: '--surface', min: 3.0 },
       { label: 'border-strong on surface-subtle (UI boundary)', fg: '--border-strong', bg: '--surface-subtle', min: 3.0 },
