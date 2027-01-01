@@ -4,11 +4,17 @@ import { getBreakpointBadge, MIN_WINDOW_SIZE } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
 import {
+  applyTheme,
+  toggleThemeSetting,
+  watchSystemTheme,
+  type EffectiveTheme,
+} from '../shared/theme';
+import {
   formatPresetDimensions,
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
-import { loadAppData, mutatePresets } from '../shared/storage';
+import { loadAppData, mutatePresets, mutateSettings } from '../shared/storage';
 import {
   DEFAULT_BROWSER_COMMANDS,
   diagnosePresetShortcuts,
@@ -38,6 +44,7 @@ let bannerActionBtn: HTMLButtonElement | null = null;
 let bannerActionHandler: (() => void) | null = null;
 let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let t: (key: I18nKey) => string = createTranslator('auto');
+let currentEffectiveTheme: EffectiveTheme = 'light';
 
 const ALERT_REANNOUNCE_DELAY_MS = 100;
 
@@ -549,8 +556,29 @@ async function saveNewPreset(
   }
 }
 
+function syncThemeUI(): void {
+  currentEffectiveTheme = applyTheme(settings?.theme ?? 'system');
+  const toggleBtn = document.getElementById('btn-theme-toggle') as HTMLButtonElement | null;
+  if (toggleBtn) {
+    const isDark = currentEffectiveTheme === 'dark';
+    setIconContent(toggleBtn, createUiIcon(isDark ? 'sun' : 'moon'));
+    setAccessibleButtonLabel(
+      toggleBtn,
+      isDark ? t('toggleThemeToLight') : t('toggleThemeToDark')
+    );
+  }
+}
+
 function applyStaticLabels(): void {
-  setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
+  const brandIcon = document.getElementById('brand-icon');
+  if (brandIcon) {
+    setIconContent(brandIcon, createUiIcon('logo'));
+  }
+  const headerSubtitle = document.getElementById('header-subtitle');
+  if (headerSubtitle) {
+    headerSubtitle.textContent = t('popupSubtitle');
+  }
+  syncThemeUI();
 
   const btnCenter = $<HTMLButtonElement>('btn-center');
   setIconContent(btnCenter, createUiIcon('center'));
@@ -681,6 +709,22 @@ function bindEvents(): void {
     void ext.runtime.openOptionsPage();
   });
 
+  const themeToggleBtn = document.getElementById('btn-theme-toggle');
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', async () => {
+      const nextTheme = toggleThemeSetting(currentEffectiveTheme);
+      settings = { ...settings, theme: nextTheme };
+      syncThemeUI();
+      try {
+        const res = await mutateSettings((current) => ({ ...current, theme: nextTheme }));
+        settings = res.settings;
+        syncThemeUI();
+      } catch (err) {
+        showErrorToast(err);
+      }
+    });
+  }
+
   for (const segBtn of document.querySelectorAll<HTMLButtonElement>('.seg-btn')) {
     segBtn.addEventListener('click', () => {
       customTarget = (segBtn.dataset.target as ResizeTarget) || 'viewport';
@@ -781,6 +825,13 @@ export async function init(): Promise<void> {
   applyStaticLabels();
   bindEvents();
   renderPresets();
+
+  watchSystemTheme(
+    () => settings?.theme ?? 'system',
+    () => {
+      syncThemeUI();
+    }
+  );
 
   const dims = await dimsPromise;
   if (dims) {

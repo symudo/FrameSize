@@ -76,6 +76,7 @@ function writeManifests() {
 const entryPoints = {
   background: 'src/background/index.ts',
   content: 'src/content/index.ts',
+  'shared/theme-init': 'src/shared/theme-init.ts',
   'popup/index': 'src/popup/index.ts',
   'options/index': 'src/options/index.ts',
 };
