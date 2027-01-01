@@ -129,10 +129,27 @@ const ZH_MESSAGES = {
   importModeMerge: '合并追加到现有预设',
   importBtn: '选择 JSON 文件导入',
   importSuccess: '导入成功',
+  importSuccessWithConflicts: '导入成功，检测到 {count} 处快捷键冲突',
   importError: '文件格式无效，请检查 JSON 内容',
   settingsSaved: '设置已保存',
   syncFallbackNotice: '云同步失败，已关闭同步并保存到本地',
   saveFailedNotice: '保存失败，未能写入本地存储',
+
+  // Shortcut diagnostics
+  shortcutDisabledTooltip: '页面内快捷键已关闭（{shortcut} 当前不生效）',
+  shortcutDuplicateTooltip: '与「{title}」的快捷键冲突，已被靠前的预设覆盖',
+  shortcutCommandConflictTooltip: '与浏览器全局快捷键「{command}」冲突，按键会被浏览器优先拦截',
+  shortcutModalDuplicateWarning: '快捷键 {shortcut} 已被更靠前的「{title}」使用，当前预设不会生效。',
+  shortcutModalDuplicateActiveWarning: '快捷键 {shortcut} 同时分配给了更靠后的「{title}」；当前预设生效，但会覆盖「{title}」。',
+  shortcutReassignAction: '移至当前预设',
+  shortcutModalReassignPending: '保存后将从「{title}」移除 {shortcut} 并分配给当前预设。',
+  shortcutModalCommandWarning: '快捷键 {shortcut} 与浏览器全局命令「{command}」冲突，浏览器会先拦截此按键。请更换组合键或在浏览器快捷键页修改。',
+  shortcutModalDisabledHint: '页面内自定义快捷键当前已关闭，开启后才会生效。',
+  presetsShortcutsDisabledBanner: '页面内快捷键当前已关闭，以下预设快捷键暂不生效。',
+  goToGeneralSettings: '前往开启',
+  cmdRotateLabel: '旋转窗口',
+  cmdUndoLabel: '撤销调整',
+  cmdCenterLabel: '居中窗口',
 } as const;
 
 export type I18nKey = keyof typeof ZH_MESSAGES;
@@ -265,10 +282,27 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   importModeMerge: 'Merge with existing presets',
   importBtn: 'Choose JSON File',
   importSuccess: 'Imported successfully',
+  importSuccessWithConflicts: 'Imported successfully — {count} shortcut conflict(s) detected',
   importError: 'Invalid JSON file format',
   settingsSaved: 'Settings saved',
   syncFallbackNotice: 'Sync failed; sync turned off and saved locally',
   saveFailedNotice: 'Failed to save changes to local storage',
+
+  // Shortcut diagnostics
+  shortcutDisabledTooltip: 'In-page shortcuts are off ({shortcut} is inactive)',
+  shortcutDuplicateTooltip: 'Conflicts with "{title}" (shadowed by earlier preset)',
+  shortcutCommandConflictTooltip: 'Conflicts with global browser command "{command}" (intercepted by browser)',
+  shortcutModalDuplicateWarning: '{shortcut} is already used by "{title}" earlier in the list, so this preset\'s shortcut will be shadowed.',
+  shortcutModalDuplicateActiveWarning: '{shortcut} is also assigned to "{title}" later in the list. This preset stays active and shadows "{title}".',
+  shortcutReassignAction: 'Move shortcut here',
+  shortcutModalReassignPending: 'Saving will remove {shortcut} from "{title}" and assign it to this preset.',
+  shortcutModalCommandWarning: '{shortcut} is reserved by browser command "{command}", which intercepts this key before in-page shortcuts run. Pick another key or change browser shortcuts.',
+  shortcutModalDisabledHint: 'In-page custom shortcuts are currently turned off in General settings.',
+  presetsShortcutsDisabledBanner: 'In-page shortcuts are currently turned off. Preset shortcuts below are inactive.',
+  goToGeneralSettings: 'Turn on in General',
+  cmdRotateLabel: 'Rotate window',
+  cmdUndoLabel: 'Undo resize',
+  cmdCenterLabel: 'Center window',
 };
 
 function resolveLocale(setting: LanguageSetting): 'zh' | 'en' {
