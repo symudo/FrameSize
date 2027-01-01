@@ -24,6 +24,13 @@ function copyDir(src, dest) {
 function copyStaticAssets(targetDir) {
   copyDir(path.join(ROOT, 'public'), targetDir);
 
+  const sharedA11ySrc = path.join(ROOT, 'src', 'shared', 'a11y.css');
+  if (fs.existsSync(sharedA11ySrc)) {
+    const sharedOut = path.join(targetDir, 'shared');
+    fs.mkdirSync(sharedOut, { recursive: true });
+    fs.copyFileSync(sharedA11ySrc, path.join(sharedOut, 'a11y.css'));
+  }
+
   for (const page of ['popup', 'options']) {
     const pageOut = path.join(targetDir, page);
     fs.mkdirSync(pageOut, { recursive: true });

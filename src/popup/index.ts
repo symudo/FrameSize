@@ -23,10 +23,13 @@ let currentDims: CurrentDimensions | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
 let isReloadingTab = false;
-let pendingAlertFrame: number | null = null;
-let pendingAlertTimer: number | null = null;
-let alertAnnounceToken = 0;
+let alertReannounceTimer: number | null = null;
+let bannerTextEl: HTMLSpanElement | null = null;
+let bannerActionBtn: HTMLButtonElement | null = null;
+let bannerActionHandler: (() => void) | null = null;
 let t: (key: I18nKey) => string = createTranslator('auto');
+
+const ALERT_REANNOUNCE_DELAY_MS = 100;
 
 const showToast = createToastController('toast', 1800);
 
@@ -75,31 +78,15 @@ function isPresetMatchingCurrent(p: Preset): boolean {
   return wMatch && hMatch;
 }
 
-function cancelPendingAlertAnnouncement(): void {
-  alertAnnounceToken += 1;
-  if (
-    pendingAlertFrame !== null &&
-    typeof window !== 'undefined' &&
-    typeof window.cancelAnimationFrame === 'function'
-  ) {
-    window.cancelAnimationFrame(pendingAlertFrame);
-  }
-  pendingAlertFrame = null;
-  if (
-    pendingAlertTimer !== null &&
-    typeof window !== 'undefined' &&
-    typeof window.clearTimeout === 'function'
-  ) {
-    window.clearTimeout(pendingAlertTimer);
-  }
-  pendingAlertTimer = null;
-}
-
 function syncBannerLiveRegions(
   kind: 'hidden' | 'restricted' | 'needs-reload' | 'error',
   announcement: string
 ): void {
-  cancelPendingAlertAnnouncement();
+  if (alertReannounceTimer !== null) {
+    window.clearTimeout(alertReannounceTimer);
+    alertReannounceTimer = null;
+  }
+
   const statusLive = document.getElementById('banner-status-live');
   const alertLive = document.getElementById('banner-alert-live');
 
@@ -112,23 +99,12 @@ function syncBannerLiveRegions(
   if (kind === 'error') {
     if (statusLive) statusLive.textContent = '';
     if (!alertLive) return;
-
     if (alertLive.textContent === announcement) {
-      const token = alertAnnounceToken;
       alertLive.textContent = '';
-      const applyAlert = (): void => {
-        if (token !== alertAnnounceToken) return;
-        pendingAlertFrame = null;
-        pendingAlertTimer = null;
+      alertReannounceTimer = window.setTimeout(() => {
+        alertReannounceTimer = null;
         alertLive.textContent = announcement;
-      };
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        pendingAlertFrame = window.requestAnimationFrame(applyAlert);
-      } else if (typeof window !== 'undefined' && typeof window.setTimeout === 'function') {
-        pendingAlertTimer = window.setTimeout(applyAlert, 0);
-      } else {
-        applyAlert();
-      }
+      }, ALERT_REANNOUNCE_DELAY_MS);
     } else {
       alertLive.textContent = announcement;
     }
@@ -149,6 +125,7 @@ function renderStatusBanner(
   banner.classList.remove('needs-reload', 'error');
 
   if (kind === 'hidden') {
+    bannerActionHandler = null;
     banner.replaceChildren();
     banner.classList.add('hidden');
     syncBannerLiveRegions('hidden', '');
@@ -161,20 +138,43 @@ function renderStatusBanner(
     banner.classList.add('error');
   }
 
-  const textEl = document.createElement('span');
-  textEl.className = 'banner-text';
-  textEl.textContent = message;
+  if (!bannerTextEl) {
+    bannerTextEl = document.createElement('span');
+    bannerTextEl.className = 'banner-text';
+    bannerTextEl.setAttribute('aria-hidden', 'true');
+  }
+  bannerTextEl.textContent = message;
 
   if (action) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'banner-action-btn';
-    btn.textContent = action.label;
-    btn.disabled = Boolean(action.disabled);
-    btn.addEventListener('click', action.onClick);
-    banner.replaceChildren(textEl, btn);
+    if (!bannerActionBtn) {
+      bannerActionBtn = document.createElement('button');
+      bannerActionBtn.type = 'button';
+      bannerActionBtn.className = 'banner-action-btn';
+      bannerActionBtn.addEventListener('click', () => {
+        if (bannerActionBtn?.getAttribute('aria-disabled') === 'true') return;
+        bannerActionHandler?.();
+      });
+    }
+    bannerActionBtn.textContent = action.label;
+    if (action.disabled) {
+      bannerActionBtn.setAttribute('aria-disabled', 'true');
+    } else {
+      bannerActionBtn.removeAttribute('aria-disabled');
+    }
+    bannerActionHandler = action.onClick;
+
+    if (
+      banner.children.length !== 2 ||
+      banner.children[0] !== bannerTextEl ||
+      banner.children[1] !== bannerActionBtn
+    ) {
+      banner.replaceChildren(bannerTextEl, bannerActionBtn);
+    }
   } else {
-    banner.replaceChildren(textEl);
+    bannerActionHandler = null;
+    if (banner.children.length !== 1 || banner.children[0] !== bannerTextEl) {
+      banner.replaceChildren(bannerTextEl);
+    }
   }
 
   banner.classList.remove('hidden');
