@@ -121,9 +121,21 @@ if (
   let overflowEl: HTMLSpanElement | null = null;
   let overflowValEl: HTMLSpanElement | null = null;
   let hideTimer: number | null = null;
+  let resizeRafId: number | null = null;
   let showRafId: number | null = null;
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
+  let lastTooltipPos = '';
+  let lastVpText = '';
+  let lastBpText = '';
+  let lastBpDisplay = '';
+  let lastWinText = '';
+  let lastWinClass = '';
+  let lastVpItemDisplay = '';
+  let lastSepDisplay = '';
+  let lastWinItemDisplay = '';
+  let lastOverflowText = '';
+  let lastOverflowDisplay = '';
   let isReady = false;
   const overflowHighlighter = createOverflowHighlighter();
 
@@ -254,6 +266,7 @@ if (
 
     tooltipEl = document.createElement('div');
     tooltipEl.className = `fs-tip pos-${settings.tooltipPosition}`;
+    lastTooltipPos = settings.tooltipPosition;
 
     vpItemEl = document.createElement('span');
     vpItemEl.className = 'fs-item';
@@ -285,12 +298,30 @@ if (
     overflowValEl = document.createElement('span');
     overflowEl.append(overflowIcon, overflowValEl);
 
+    lastVpText = '';
+    lastBpText = '';
+    lastBpDisplay = '';
+    lastWinText = '';
+    lastWinClass = 'fs-val';
+    lastVpItemDisplay = '';
+    lastSepDisplay = '';
+    lastWinItemDisplay = '';
+    lastOverflowText = '';
+    lastOverflowDisplay = 'none';
+
     tooltipEl.append(vpItemEl, sepEl, winItemEl, overflowEl);
 
     shadow.appendChild(style);
     shadow.appendChild(tooltipEl);
     document.documentElement.appendChild(hostEl);
     return tooltipEl;
+  };
+
+  const cancelPendingResizeFrame = () => {
+    if (resizeRafId !== null) {
+      cancelAnimationFrame(resizeRafId);
+      resizeRafId = null;
+    }
   };
 
   const cancelPendingShowFrame = () => {
@@ -301,6 +332,7 @@ if (
   };
 
   const hideTooltipNow = () => {
+    cancelPendingResizeFrame();
     cancelPendingShowFrame();
     if (hideTimer !== null) {
       window.clearTimeout(hideTimer);
@@ -311,44 +343,98 @@ if (
 
   const showTooltip = (overrideWinW?: number, overrideWinH?: number) => {
     if (!settings.tooltipEnabled || document.hidden) return;
-    const el = ensureTooltipDom();
-    el.className = `fs-tip pos-${settings.tooltipPosition}`;
 
+    // Read phase: measure viewport and horizontal overflow before any DOM creation or mutation
     const vpW = window.innerWidth;
     const vpH = window.innerHeight;
     const winW = overrideWinW ?? window.outerWidth;
     const winH = overrideWinH ?? window.outerHeight;
+    const overflowPx = measureHorizontalOverflowPx();
 
-    if (vpValEl) vpValEl.textContent = `${vpW} × ${vpH}`;
-    if (bpEl) {
-      const bp = getBreakpointBadge(vpW, settings.breakpointPreset);
-      bpEl.textContent = bp ?? '';
-      bpEl.style.display = bp ? 'inline-block' : 'none';
-    }
-    if (winValEl) {
-      winValEl.textContent = `${winW} × ${winH}`;
-      winValEl.className = settings.tooltipDisplay === 'window' ? 'fs-val primary' : 'fs-val';
-    }
-
+    const vpText = `${vpW} × ${vpH}`;
+    const bp = getBreakpointBadge(vpW, settings.breakpointPreset);
+    const bpText = bp ?? '';
+    const bpDisplay = bp ? 'inline-block' : 'none';
+    const winText = `${winW} × ${winH}`;
+    const winClass = settings.tooltipDisplay === 'window' ? 'fs-val primary' : 'fs-val';
     const showVp = settings.tooltipDisplay !== 'window';
     const showWin = settings.tooltipDisplay !== 'viewport';
-    if (vpItemEl) vpItemEl.style.display = showVp ? 'flex' : 'none';
-    if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
-    if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
+    const vpItemDisplay = showVp ? 'flex' : 'none';
+    const sepDisplay = showVp && showWin ? 'block' : 'none';
+    const winItemDisplay = showWin ? 'flex' : 'none';
+    const overflowText = overflowPx > 0 ? `+${overflowPx}px` : '';
+    const overflowDisplay = overflowPx > 0 ? 'inline-flex' : 'none';
 
-    const overflowPx = measureHorizontalOverflowPx();
-    overflowHighlighter.scheduleSync();
-    if (overflowEl && overflowValEl) {
-      overflowValEl.textContent = overflowPx > 0 ? `+${overflowPx}px` : '';
-      overflowEl.style.display = overflowPx > 0 ? 'inline-flex' : 'none';
+    // Write phase: batch all DOM mutations after reads complete
+    const el = ensureTooltipDom();
+    if (lastTooltipPos !== settings.tooltipPosition) {
+      if (lastTooltipPos) {
+        el.classList.remove(`pos-${lastTooltipPos}`);
+      }
+      el.classList.add(`pos-${settings.tooltipPosition}`);
+      lastTooltipPos = settings.tooltipPosition;
     }
 
-    cancelPendingShowFrame();
-    showRafId = requestAnimationFrame(() => {
-      showRafId = null;
-      if (document.hidden) return;
-      el.classList.add('visible');
-    });
+    if (vpValEl && lastVpText !== vpText) {
+      vpValEl.textContent = vpText;
+      lastVpText = vpText;
+    }
+    if (bpEl) {
+      if (lastBpText !== bpText) {
+        bpEl.textContent = bpText;
+        lastBpText = bpText;
+      }
+      if (lastBpDisplay !== bpDisplay) {
+        bpEl.style.display = bpDisplay;
+        lastBpDisplay = bpDisplay;
+      }
+    }
+    if (winValEl) {
+      if (lastWinText !== winText) {
+        winValEl.textContent = winText;
+        lastWinText = winText;
+      }
+      if (lastWinClass !== winClass) {
+        winValEl.className = winClass;
+        lastWinClass = winClass;
+      }
+    }
+
+    if (vpItemEl && lastVpItemDisplay !== vpItemDisplay) {
+      vpItemEl.style.display = vpItemDisplay;
+      lastVpItemDisplay = vpItemDisplay;
+    }
+    if (sepEl && lastSepDisplay !== sepDisplay) {
+      sepEl.style.display = sepDisplay;
+      lastSepDisplay = sepDisplay;
+    }
+    if (winItemEl && lastWinItemDisplay !== winItemDisplay) {
+      winItemEl.style.display = winItemDisplay;
+      lastWinItemDisplay = winItemDisplay;
+    }
+
+    overflowHighlighter.scheduleSync(overflowPx);
+    if (overflowEl && overflowValEl) {
+      if (lastOverflowText !== overflowText) {
+        overflowValEl.textContent = overflowText;
+        lastOverflowText = overflowText;
+      }
+      if (lastOverflowDisplay !== overflowDisplay) {
+        overflowEl.style.display = overflowDisplay;
+        lastOverflowDisplay = overflowDisplay;
+      }
+    }
+
+    if (!el.classList.contains('visible')) {
+      cancelPendingShowFrame();
+      showRafId = requestAnimationFrame(() => {
+        showRafId = null;
+        if (document.hidden) return;
+        el.classList.add('visible');
+      });
+    } else {
+      cancelPendingShowFrame();
+    }
 
     if (hideTimer !== null) {
       window.clearTimeout(hideTimer);
@@ -394,19 +480,28 @@ if (
     'resize',
     () => {
       if (!isReady) return;
-      if (window.innerWidth === lastInnerW && window.innerHeight === lastInnerH) return;
-      lastInnerW = window.innerWidth;
-      lastInnerH = window.innerHeight;
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      if (nextW === lastInnerW && nextH === lastInnerH) return;
+      lastInnerW = nextW;
+      lastInnerH = nextH;
       if (document.hidden) return;
-      if (!settings.tooltipEnabled) {
-        overflowHighlighter.scheduleSync();
-      }
-      showTooltip();
+      if (resizeRafId !== null) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = null;
+        if (document.hidden) return;
+        if (!settings.tooltipEnabled) {
+          overflowHighlighter.scheduleSync();
+          return;
+        }
+        showTooltip();
+      });
     },
     { passive: true }
   );
 
   window.addEventListener('pagehide', () => {
+    hideTooltipNow();
     overflowHighlighter.clear();
   });
 
@@ -446,6 +541,7 @@ if (
       return false;
     }
     if (message.type === 'SHOW_TOOLTIP_HINT') {
+      cancelPendingResizeFrame();
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
       if (!settings.tooltipEnabled) {
