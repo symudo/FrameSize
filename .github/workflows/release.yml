@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -28,14 +28,11 @@ jobs:
       release_tag: ${{ steps.meta.outputs.release_tag }}
       artifact_name: ${{ steps.meta.outputs.artifact_name }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-
-      - name: Verify release tag and version parity
-        id: meta
+      - name: Validate and resolve release tag
+        id: resolve_tag
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER_REF: ${{ github.ref }}
           RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
@@ -47,6 +44,37 @@ jobs:
             echo "::error::Invalid release tag format: $RELEASE_TAG"
             exit 1
           fi
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            CHECKOUT_REF="refs/tags/${RELEASE_TAG}"
+          else
+            CHECKOUT_REF="$TRIGGER_REF"
+          fi
+          {
+            echo "release_tag=$RELEASE_TAG"
+            echo "checkout_ref=$CHECKOUT_REF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ steps.resolve_tag.outputs.checkout_ref }}
+          persist-credentials: false
+
+      - name: Verify release tag and version parity
+        id: meta
+        env:
+          RELEASE_TAG: ${{ steps.resolve_tag.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if ! TAG_COMMIT="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}" 2>/dev/null)"; then
+            echo "::error::Tag ref refs/tags/$RELEASE_TAG does not resolve to a commit"
+            exit 1
+          fi
+          HEAD_COMMIT="$(git rev-parse HEAD)"
+          if [ "$TAG_COMMIT" != "$HEAD_COMMIT" ]; then
+            echo "::error::Checked-out HEAD ($HEAD_COMMIT) does not match refs/tags/$RELEASE_TAG ($TAG_COMMIT)"
+            exit 1
+          fi
           TAG_VERSION="${RELEASE_TAG#v}"
           PKG_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).version")"
           MANIFEST_VERSION="$(node -p "JSON.parse(require('node:fs').readFileSync('manifest.base.json', 'utf8')).version")"
@@ -54,7 +82,7 @@ jobs:
             echo "::error::Version mismatch: tag=$TAG_VERSION, package.json=$PKG_VERSION, manifest.base.json=$MANIFEST_VERSION"
             exit 1
           fi
-          echo "Verified version parity across tag, package.json, and manifest.base.json: $TAG_VERSION"
+          echo "Verified tag $RELEASE_TAG ($HEAD_COMMIT) and version parity across tag, package.json, and manifest.base.json: $TAG_VERSION"
           {
             echo "release_tag=$RELEASE_TAG"
             echo "artifact_name=framesize-release-${TAG_VERSION}-${GITHUB_RUN_ID}"

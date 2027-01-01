@@ -98,6 +98,7 @@ if (
   let winItemEl: HTMLSpanElement | null = null;
   let winValEl: HTMLSpanElement | null = null;
   let hideTimer: number | null = null;
+  let showRafId: number | null = null;
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
   let isReady = false;
@@ -228,8 +229,24 @@ if (
     return tooltipEl;
   };
 
+  const cancelPendingShowFrame = () => {
+    if (showRafId !== null) {
+      cancelAnimationFrame(showRafId);
+      showRafId = null;
+    }
+  };
+
+  const hideTooltipNow = () => {
+    cancelPendingShowFrame();
+    if (hideTimer !== null) {
+      window.clearTimeout(hideTimer);
+      hideTimer = null;
+    }
+    tooltipEl?.classList.remove('visible');
+  };
+
   const showTooltip = (overrideWinW?: number, overrideWinH?: number) => {
-    if (!settings.tooltipEnabled) return;
+    if (!settings.tooltipEnabled || document.hidden) return;
     const el = ensureTooltipDom();
     el.className = `fs-tip pos-${settings.tooltipPosition}`;
 
@@ -255,7 +272,10 @@ if (
     if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
     if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
 
-    requestAnimationFrame(() => {
+    cancelPendingShowFrame();
+    showRafId = requestAnimationFrame(() => {
+      showRafId = null;
+      if (document.hidden) return;
       el.classList.add('visible');
     });
 
@@ -263,6 +283,7 @@ if (
       window.clearTimeout(hideTimer);
     }
     hideTimer = window.setTimeout(() => {
+      cancelPendingShowFrame();
       el.classList.remove('visible');
       hideTimer = null;
     }, settings.tooltipDuration);
@@ -304,10 +325,16 @@ if (
       if (window.innerWidth === lastInnerW && window.innerHeight === lastInnerH) return;
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
+      if (document.hidden) return;
       showTooltip();
     },
     { passive: true }
   );
+
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    hideTooltipNow();
+  });
 
   window.addEventListener('keydown', (ev: KeyboardEvent) => {
     if (!settings.enablePageShortcuts || presets.length === 0) return;
