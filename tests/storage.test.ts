@@ -547,3 +547,250 @@ describe('storage read optimization', () => {
     expect(settings.syncEnabled).toBe(true);
   });
 });
+
+describe('serialized read-modify-write and error handling', () => {
+  afterEach(() => {
+    vi.resetModules();
+    const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
+    delete g.chrome;
+    delete g.browser;
+  });
+
+  it('serializes concurrent mutatePresets calls in-process without lost updates', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: [
+          { id: 'p1', title: 'Initial', width: 1280, height: 720, target: 'viewport', icon: 'desktop', alignment: 'center' },
+        ],
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+    });
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { mutatePresets, loadAppData } = await import('../src/shared/storage');
+    const [r1, r2] = await Promise.all([
+      mutatePresets((current) => [
+        ...current,
+        { id: 'p2', title: 'First', width: 1024, height: 768, target: 'viewport', icon: 'tablet', alignment: 'center' },
+      ]),
+      mutatePresets((current) => [
+        ...current,
+        { id: 'p3', title: 'Second', width: 1440, height: 900, target: 'viewport', icon: 'laptop', alignment: 'center' },
+      ]),
+    ]);
+
+    expect(r1.presets.map((p) => p.id)).toEqual(['p1', 'p2']);
+    expect(r2.presets.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+    const reloaded = await loadAppData();
+    expect(reloaded.presets.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
+  });
+
+  it('mutateSettings reads only settings keys via loadSettings and skips presets', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+        [STORAGE_KEYS.SETTINGS]: {
+          ...DEFAULT_SETTINGS,
+          syncEnabled: false,
+          tooltipPosition: 'top-left',
+        },
+      },
+    });
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { mutateSettings, loadSettings } = await import('../src/shared/storage');
+    const res = await mutateSettings((current) => ({ ...current, autoZoomOversized: false }));
+
+    expect(mock.mockChrome.storage.local.get).toHaveBeenCalledWith([
+      STORAGE_KEYS.SYNC_PREF,
+      STORAGE_KEYS.SETTINGS,
+    ]);
+    expect(res.usedFallback).toBe(false);
+    expect(res.settings.tooltipPosition).toBe('top-left');
+    expect(res.settings.autoZoomOversized).toBe(false);
+    const reloaded = await loadSettings();
+    expect(reloaded.autoZoomOversized).toBe(false);
+  });
+
+  it('replaceAppData writes presets and settings in a single local.set call', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+    });
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { replaceAppData } = await import('../src/shared/storage');
+    const nextPresets: Preset[] = [
+      { id: 'imp-1', title: 'Imported', width: 1366, height: 768, target: 'viewport', icon: 'laptop', alignment: 'center' },
+    ];
+    const nextSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: false, language: 'zh' };
+
+    const res = await replaceAppData(nextPresets, nextSettings);
+    expect(res.usedFallback).toBe(false);
+    expect(mock.mockChrome.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(mock.mockChrome.storage.local.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.SYNC_PREF]: false,
+      [STORAGE_KEYS.SETTINGS]: nextSettings,
+      [STORAGE_KEYS.PRESETS]: nextPresets,
+    });
+  });
+
+  it('replaceAppData writes sync.set before local SYNC_PREF: true and falls back directly to false on sync failure', async () => {
+    const callOrder: string[] = [];
+    const seenSyncPrefs: unknown[] = [];
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: makePresets(2),
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'bottom-right' },
+      },
+    });
+    mock.mockChrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local' && STORAGE_KEYS.SYNC_PREF in changes) {
+        seenSyncPrefs.push(changes[STORAGE_KEYS.SYNC_PREF]?.newValue);
+      }
+    });
+
+    const origLocalSet = mock.mockChrome.storage.local.set;
+    const origSyncSet = mock.mockChrome.storage.sync.set;
+    mock.mockChrome.storage.local.set = vi.fn(async (items: Record<string, unknown>) => {
+      callOrder.push('local.set');
+      return origLocalSet(items);
+    });
+    mock.mockChrome.storage.sync.set = vi.fn(async (items: Record<string, unknown>) => {
+      callOrder.push('sync.set');
+      return origSyncSet(items);
+    });
+
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { replaceAppData } = await import('../src/shared/storage');
+
+    // 1. Over-quota presets with syncEnabled: true -> sync.set fails, local written once with syncEnabled: false, never emits SYNC_PREF: true
+    const largePresets = makePresets(68);
+    const syncedSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'top-left' };
+    const failRes = await replaceAppData(largePresets, syncedSettings);
+
+    expect(failRes.usedFallback).toBe(true);
+    expect(failRes.settings?.syncEnabled).toBe(false);
+    expect(callOrder).toEqual(['sync.set', 'local.set']);
+    expect(seenSyncPrefs).toEqual([false]);
+    expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(false);
+    expect((mock.localStore[STORAGE_KEYS.SETTINGS] as Settings).syncEnabled).toBe(false);
+    expect(mock.localStore[STORAGE_KEYS.PRESETS]).toHaveLength(68);
+    // Existing cloud data untouched
+    expect(mock.syncStore[STORAGE_KEYS.PRESETS]).toHaveLength(2);
+
+    // 2. Under-quota presets with syncEnabled: true -> sync.set succeeds before local.set enables SYNC_PREF: true
+    callOrder.length = 0;
+    seenSyncPrefs.length = 0;
+    const smallPresets = makePresets(4);
+    const okRes = await replaceAppData(smallPresets, syncedSettings);
+
+    expect(okRes.usedFallback).toBe(false);
+    expect(okRes.settings?.syncEnabled).toBe(true);
+    expect(callOrder).toEqual(['sync.set', 'local.set']);
+    expect(seenSyncPrefs).toEqual([true]);
+    expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(true);
+    expect(mock.syncStore[STORAGE_KEYS.PRESETS]).toHaveLength(4);
+  });
+
+  it('propagates local.set rejections in savePresets, saveSettings, enableCloudSync, and replaceAppData', async () => {
+    const localSet = vi.fn().mockRejectedValue(new Error('QUOTA_BYTES exceeded'));
+    const localGet = vi.fn().mockResolvedValue({
+      [STORAGE_KEYS.SYNC_PREF]: false,
+      [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+      [STORAGE_KEYS.SETTINGS]: DEFAULT_SETTINGS,
+    });
+    const syncSet = vi.fn().mockResolvedValue(undefined);
+    installMockChrome({
+      local: { get: localGet, set: localSet },
+      sync: { get: vi.fn().mockResolvedValue({}), set: syncSet },
+    });
+
+    vi.resetModules();
+    const { savePresets, saveSettings, enableCloudSync, replaceAppData } = await import(
+      '../src/shared/storage'
+    );
+
+    await expect(savePresets(DEFAULT_PRESETS)).rejects.toThrow('QUOTA_BYTES exceeded');
+    await expect(saveSettings(DEFAULT_SETTINGS)).rejects.toThrow('QUOTA_BYTES exceeded');
+    await expect(enableCloudSync(DEFAULT_PRESETS, DEFAULT_SETTINGS)).rejects.toThrow(
+      'QUOTA_BYTES exceeded'
+    );
+    await expect(replaceAppData(DEFAULT_PRESETS, DEFAULT_SETTINGS)).rejects.toThrow(
+      'QUOTA_BYTES exceeded'
+    );
+  });
+
+  it('catches disableSyncLocal errors inside sync fallback paths without losing usedFallback', async () => {
+    let localSetCalls = 0;
+    const localSet = vi.fn().mockImplementation(async () => {
+      localSetCalls += 1;
+      if (localSetCalls >= 2) {
+        throw new Error('local fallback write error');
+      }
+    });
+    const localGet = vi.fn().mockResolvedValue({
+      [STORAGE_KEYS.SYNC_PREF]: true,
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true },
+    });
+    const syncSet = vi.fn().mockRejectedValue(new Error('QUOTA_BYTES_PER_ITEM'));
+    installMockChrome({
+      local: { get: localGet, set: localSet },
+      sync: { get: vi.fn().mockResolvedValue({}), set: syncSet },
+    });
+
+    vi.resetModules();
+    const { savePresets } = await import('../src/shared/storage');
+    const res = await savePresets(DEFAULT_PRESETS);
+
+    expect(res).toEqual({ usedFallback: true });
+    expect(syncSet).toHaveBeenCalledTimes(1);
+    expect(localSet).toHaveBeenCalledTimes(2);
+  });
+
+  it('enableCloudSyncLatest syncs fresh presets from storage rather than stale caller state', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: [
+          { id: 'p1', title: 'Base', width: 1280, height: 720, target: 'viewport', icon: 'desktop', alignment: 'center' },
+          { id: 'popup-new', title: 'Popup Preset', width: 900, height: 600, target: 'viewport', icon: 'tablet', alignment: 'center' },
+        ],
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+    });
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { enableCloudSyncLatest } = await import('../src/shared/storage');
+    const res = await enableCloudSyncLatest();
+
+    expect(res.usedFallback).toBe(false);
+    expect(res.settings.syncEnabled).toBe(true);
+    expect(res.presets.map((p) => p.id)).toEqual(['p1', 'popup-new']);
+    expect((mock.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
+      'p1',
+      'popup-new',
+    ]);
+  });
+});

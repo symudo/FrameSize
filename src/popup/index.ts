@@ -8,7 +8,7 @@ import {
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
-import { loadAppData, savePresets } from '../shared/storage';
+import { loadAppData, mutatePresets } from '../shared/storage';
 import {
   DEFAULT_BROWSER_COMMANDS,
   diagnosePresetShortcuts,
@@ -534,13 +534,19 @@ async function saveNewPreset(
     icon: guessIconByWidth(width),
     alignment: 'center',
   };
-  presets = [...presets, newPreset];
-  const res = await savePresets(presets);
-  if (res.usedFallback) {
-    settings.syncEnabled = false;
+  try {
+    const res = await mutatePresets((current) => [...current, newPreset]);
+    presets = res.presets;
+    if (res.usedFallback) {
+      settings = { ...settings, syncEnabled: false };
+    }
+    renderPresets();
+    showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
+  } catch (err) {
+    console.error('[FrameSize]', err);
+    renderPresets();
+    showToast(t('saveFailedNotice'));
   }
-  renderPresets();
-  showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
 }
 
 function applyStaticLabels(): void {

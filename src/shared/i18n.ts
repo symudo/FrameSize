@@ -137,6 +137,7 @@ const ZH_MESSAGES = {
   importError: '文件格式无效，请检查 JSON 内容',
   settingsSaved: '设置已保存',
   syncFallbackNotice: '云同步失败，已关闭同步并保存到本地',
+  saveFailedNotice: '保存失败，未能写入本地存储',
 
   // Shortcut diagnostics
   shortcutDisabledTooltip: '页面内快捷键已关闭（{shortcut} 当前不生效）',
@@ -293,6 +294,7 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   importError: 'Invalid JSON file format',
   settingsSaved: 'Settings saved',
   syncFallbackNotice: 'Sync failed; sync turned off and saved locally',
+  saveFailedNotice: 'Failed to save changes to local storage',
 
   // Shortcut diagnostics
   shortcutDisabledTooltip: 'In-page shortcuts are off ({shortcut} is inactive)',
