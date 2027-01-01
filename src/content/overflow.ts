@@ -115,6 +115,54 @@ export function collectOverflowingElements(
     const isSvgElement = el.namespaceURI === SVG_NS;
     if (isSvgElement && tag !== 'SVG') return;
 
+    const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+    const shadowChildren = shadow?.children;
+    const lightChildren = el.children;
+    const hasShadowChildren = Boolean(shadowChildren && shadowChildren.length > 0);
+    const hasLightChildren = Boolean(lightChildren && lightChildren.length > 0);
+    const isLeaf = tag === 'SVG' || (!hasShadowChildren && !hasLightChildren);
+
+    if (isLeaf) {
+      const rect = el.getBoundingClientRect();
+      if (!(rect.width > 0 || rect.height > 0)) {
+        return;
+      }
+
+      const canOverflow = isRtl
+        ? Math.min(rect.left, rect.left + scrollLeft) < -1
+        : Math.max(rect.right, rect.right + scrollLeft) > clientWidth + 1;
+      if (!canOverflow) {
+        return;
+      }
+
+      const style = getStyle(el);
+      if (style.display === 'none' || isZeroOpacity(style.opacity)) {
+        return;
+      }
+
+      const isFixed = style.position === 'fixed';
+      const isAbsolute = style.position === 'absolute';
+      const isClippedByAncestor = isFixed
+        ? clippedFixed
+        : isAbsolute
+          ? clippedAbs
+          : clippedFlow;
+      const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
+
+      if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
+        const left = isFixed ? rect.left : rect.left + scrollLeft;
+        const right = isFixed ? rect.right : rect.right + scrollLeft;
+        const overflows = isRtl ? left < -1 : right > clientWidth + 1;
+        if (overflows) {
+          elements.add(el);
+          if (currentShadowRoot) {
+            shadowRoots.add(currentShadowRoot);
+          }
+        }
+      }
+      return;
+    }
+
     const style = getStyle(el);
     if (style.display === 'none' || isZeroOpacity(style.opacity)) {
       return;
@@ -147,10 +195,6 @@ export function collectOverflowingElements(
       }
     }
 
-    if (tag === 'SVG') {
-      return;
-    }
-
     // If `el` escaped an ancestor clip (e.g. unclipped fixed/absolute), its subtree
     // is no longer subject to the escaped ancestor clip(s).
     const effectiveClippedFlow = isClippedByAncestor ? clippedFlow : false;
@@ -158,32 +202,40 @@ export function collectOverflowingElements(
     const effectiveClippedFixed = isClippedByAncestor ? clippedFixed : false;
 
     const nextClippedFlow = effectiveClippedFlow || clipsChildren;
-    const fixedCB = createsFixedContainingBlock(style);
-    const absCB = isPositioned(style) || fixedCB;
-    const nextClippedAbs = effectiveClippedAbs || (nextClippedFlow && absCB);
-    const nextClippedFixed = effectiveClippedFixed || (nextClippedFlow && fixedCB);
+    let nextClippedAbs = effectiveClippedAbs;
+    let nextClippedFixed = effectiveClippedFixed;
+
+    if (nextClippedFlow && (!nextClippedAbs || !nextClippedFixed)) {
+      const fixedCB = createsFixedContainingBlock(style);
+      if (!nextClippedFixed && fixedCB) {
+        nextClippedFixed = true;
+      }
+      if (!nextClippedAbs && (fixedCB || isPositioned(style))) {
+        nextClippedAbs = true;
+      }
+    }
 
     if (nextClippedFlow && nextClippedAbs && nextClippedFixed) {
       return;
     }
 
-    const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (shadow && shadow.children) {
-      for (const child of Array.from(shadow.children)) {
-        walk(child, shadow, nextClippedFlow, nextClippedAbs, nextClippedFixed);
+    if (shadow && shadowChildren) {
+      for (let i = 0; i < shadowChildren.length; i += 1) {
+        walk(shadowChildren[i], shadow, nextClippedFlow, nextClippedAbs, nextClippedFixed);
       }
     }
 
-    if (el.children) {
-      for (const child of Array.from(el.children)) {
-        walk(child, currentShadowRoot, nextClippedFlow, nextClippedAbs, nextClippedFixed);
+    if (lightChildren) {
+      for (let i = 0; i < lightChildren.length; i += 1) {
+        walk(lightChildren[i], currentShadowRoot, nextClippedFlow, nextClippedAbs, nextClippedFixed);
       }
     }
   };
 
-  if (root.children) {
-    for (const child of Array.from(root.children)) {
-      walk(child, null, false, false, false);
+  const rootChildren = root.children;
+  if (rootChildren) {
+    for (let i = 0; i < rootChildren.length; i += 1) {
+      walk(rootChildren[i], null, false, false, false);
     }
   }
 
