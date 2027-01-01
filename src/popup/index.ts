@@ -381,8 +381,6 @@ async function saveNewPreset(
   height: number | null,
   target: ResizeTarget
 ): Promise<void> {
-  const prevPresets = presets;
-  const prevSettings = { ...settings };
   const newPreset: Preset = {
     id: generatePresetId(),
     title: formatPresetDimensions(width, height),
@@ -402,8 +400,6 @@ async function saveNewPreset(
     showToast(t(res.usedFallback ? 'syncFallbackNotice' : 'savedToast'));
   } catch (err) {
     console.error('[FrameSize]', err);
-    presets = prevPresets;
-    settings = prevSettings;
     renderPresets();
     showToast(t('saveFailedNotice'));
   }

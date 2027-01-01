@@ -233,16 +233,6 @@ async function disableSyncLocal(existingSettings?: Settings): Promise<void> {
   });
 }
 
-export class StorageWriteError extends Error {
-  readonly cause?: unknown;
-
-  constructor(message: string, cause?: unknown) {
-    super(message);
-    this.name = 'StorageWriteError';
-    this.cause = cause;
-  }
-}
-
 async function safeDisableSyncLocal(existingSettings?: Settings): Promise<void> {
   try {
     await disableSyncLocal(existingSettings);
@@ -251,14 +241,25 @@ async function safeDisableSyncLocal(existingSettings?: Settings): Promise<void> 
   }
 }
 
+let mutationQueue: Promise<void> = Promise.resolve();
+
+/**
+ * 进程内串行队列：防止同一页面内快速连续读写发生 lost update。
+ * 注意：不提供跨窗口事务锁，跨窗口仍依赖 read-modify-write + storage.onChanged 最终收敛。
+ */
+function enqueueStorageMutation<T>(task: () => Promise<T>): Promise<T> {
+  const run = mutationQueue.then(task, task);
+  mutationQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 export async function savePresets(presets: Preset[]): Promise<{ usedFallback: boolean }> {
   const useSync = await isSyncEnabledLocal();
   // 本地始终保留镜像，便于离线与快速读取
-  try {
-    await ext.storage.local.set({ [KEY_PRESETS]: presets });
-  } catch (err) {
-    throw new StorageWriteError('Failed to save presets to local storage', err);
-  }
+  await ext.storage.local.set({ [KEY_PRESETS]: presets });
 
   if (useSync && ext.storage.sync) {
     try {
@@ -273,14 +274,10 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
 }
 
 export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
-  try {
-    await ext.storage.local.set({
-      [KEY_SYNC_PREF]: settings.syncEnabled,
-      [KEY_SETTINGS]: settings,
-    });
-  } catch (err) {
-    throw new StorageWriteError('Failed to save settings to local storage', err);
-  }
+  await ext.storage.local.set({
+    [KEY_SYNC_PREF]: settings.syncEnabled,
+    [KEY_SETTINGS]: settings,
+  });
 
   if (settings.syncEnabled && ext.storage.sync) {
     try {
@@ -295,8 +292,10 @@ export async function saveSettings(settings: Settings): Promise<{ usedFallback: 
 }
 
 /**
- * 原子开启云同步：先将当前 presets 与 settings 一次性写入 storage.sync，
- * 成功后才开启本地 syncEnabled；若配额超限或失败，不污染云端并保持本地关闭。
+ * 开启云同步：先将当前 presets 与 settings 一次性写入 storage.sync，
+ * 成功后才开启本地 syncEnabled；若配额超限或云端写入失败，不污染云端并保持本地关闭。
+ * 注意：storage.sync 与 storage.local 无跨区事务边界；若 sync.set 成功而后续 local.set 失败，
+ * 错误会直接向上抛出，且本机 syncEnabled 保持为 false。
  */
 export async function enableCloudSync(
   presets: Preset[],
@@ -304,16 +303,12 @@ export async function enableCloudSync(
 ): Promise<{ usedFallback: boolean }> {
   const nextSettings: Settings = { ...settings, syncEnabled: true };
   if (!ext.storage.sync) {
-    try {
-      await ext.storage.local.set({
-        [KEY_SYNC_PREF]: true,
-        [KEY_SETTINGS]: nextSettings,
-        [KEY_PRESETS]: presets,
-      });
-      return { usedFallback: false };
-    } catch (err) {
-      throw new StorageWriteError('Failed to persist cloud sync state locally', err);
-    }
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: true,
+      [KEY_SETTINGS]: nextSettings,
+      [KEY_PRESETS]: presets,
+    });
+    return { usedFallback: false };
   }
 
   try {
@@ -326,37 +321,78 @@ export async function enableCloudSync(
     return { usedFallback: true };
   }
 
-  try {
-    await ext.storage.local.set({
-      [KEY_SYNC_PREF]: true,
-      [KEY_SETTINGS]: nextSettings,
-      [KEY_PRESETS]: presets,
-    });
-    return { usedFallback: false };
-  } catch (err) {
-    throw new StorageWriteError('Failed to persist cloud sync state locally', err);
-  }
+  await ext.storage.local.set({
+    [KEY_SYNC_PREF]: true,
+    [KEY_SETTINGS]: nextSettings,
+    [KEY_PRESETS]: presets,
+  });
+  return { usedFallback: false };
 }
 
 export async function mutatePresets(
   updater: (current: Preset[]) => Preset[]
 ): Promise<{ presets: Preset[]; usedFallback: boolean }> {
-  const { presets: currentPresets } = await loadAppData();
-  const nextPresets = updater(currentPresets);
-  const { usedFallback } = await savePresets(nextPresets);
-  return { presets: nextPresets, usedFallback };
+  return enqueueStorageMutation(async () => {
+    const { presets: currentPresets } = await loadAppData();
+    const nextPresets = updater(currentPresets);
+    const { usedFallback } = await savePresets(nextPresets);
+    return { presets: nextPresets, usedFallback };
+  });
 }
 
 export async function mutateSettings(
   updater: (current: Settings) => Settings
 ): Promise<{ settings: Settings; usedFallback: boolean }> {
-  const { settings: currentSettings } = await loadAppData();
-  const nextSettings = updater(currentSettings);
-  const { usedFallback } = await saveSettings(nextSettings);
-  return {
-    settings: usedFallback ? { ...nextSettings, syncEnabled: false } : nextSettings,
-    usedFallback,
-  };
+  return enqueueStorageMutation(async () => {
+    const currentSettings = await loadSettings();
+    const nextSettings = updater(currentSettings);
+    const { usedFallback } = await saveSettings(nextSettings);
+    return {
+      settings: usedFallback ? { ...nextSettings, syncEnabled: false } : nextSettings,
+      usedFallback,
+    };
+  });
+}
+
+/**
+ * 覆盖导入专用：将 presets 与可选 settings 合并为单次 local.set（及单次 sync.set），
+ * 避免“新 settings + 旧 presets”半写状态。
+ */
+export async function replaceAppData(
+  presets: Preset[],
+  settings?: Settings
+): Promise<{ presets: Preset[]; settings?: Settings; usedFallback: boolean }> {
+  return enqueueStorageMutation(async () => {
+    if (!settings) {
+      const { usedFallback } = await savePresets(presets);
+      return { presets, usedFallback };
+    }
+
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: settings.syncEnabled,
+      [KEY_SETTINGS]: settings,
+      [KEY_PRESETS]: presets,
+    });
+
+    if (settings.syncEnabled && ext.storage.sync) {
+      try {
+        await ext.storage.sync.set({
+          [KEY_SETTINGS]: settings,
+          [KEY_PRESETS]: presets,
+        });
+        return { presets, settings, usedFallback: false };
+      } catch {
+        await safeDisableSyncLocal(settings);
+        return {
+          presets,
+          settings: { ...settings, syncEnabled: false },
+          usedFallback: true,
+        };
+      }
+    }
+
+    return { presets, settings, usedFallback: false };
+  });
 }
 
 export async function enableCloudSyncLatest(): Promise<{
@@ -364,13 +400,15 @@ export async function enableCloudSyncLatest(): Promise<{
   settings: Settings;
   usedFallback: boolean;
 }> {
-  const { presets: latestPresets, settings: latestSettings } = await loadAppData();
-  const { usedFallback } = await enableCloudSync(latestPresets, latestSettings);
-  return {
-    presets: latestPresets,
-    settings: { ...latestSettings, syncEnabled: !usedFallback },
-    usedFallback,
-  };
+  return enqueueStorageMutation(async () => {
+    const { presets: latestPresets, settings: latestSettings } = await loadAppData();
+    const { usedFallback } = await enableCloudSync(latestPresets, latestSettings);
+    return {
+      presets: latestPresets,
+      settings: { ...latestSettings, syncEnabled: !usedFallback },
+      usedFallback,
+    };
+  });
 }
 
 export async function initializeStorageDefaults(): Promise<void> {

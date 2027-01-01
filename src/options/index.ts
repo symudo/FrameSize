@@ -22,6 +22,7 @@ import {
   mutatePresets,
   mutateSettings,
   parseImportedConfig,
+  replaceAppData,
   STORAGE_KEYS,
 } from '../shared/storage';
 import type {
@@ -46,7 +47,7 @@ let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let pendingStorageReload = false;
 let reloadSeq = 0;
-let storageListenerRegistered = false;
+let activeWriteCount = 0;
 
 const showToast = createToastController('toast', 2400);
 
@@ -335,13 +336,61 @@ function flushPendingStorageReload(): void {
   }
 }
 
+function shouldReloadForStorageChange(
+  changes: Record<string, { oldValue?: unknown; newValue?: unknown }>,
+  areaName: string
+): boolean {
+  const hasRelevantKey = Boolean(
+    changes[STORAGE_KEYS.PRESETS] ||
+      changes[STORAGE_KEYS.SETTINGS] ||
+      changes[STORAGE_KEYS.SYNC_PREF]
+  );
+  if (!hasRelevantKey) return false;
+  if (areaName !== 'local' && areaName !== 'sync') return false;
+
+  const syncActive = Boolean(settings?.syncEnabled && ext.storage?.sync);
+  if (areaName === 'local') {
+    const syncPrefChange = changes[STORAGE_KEYS.SYNC_PREF];
+    const syncPrefChanged =
+      syncPrefChange !== undefined && syncPrefChange.oldValue !== syncPrefChange.newValue;
+    return !syncActive || syncPrefChanged;
+  }
+  return syncActive;
+}
+
+async function runTrackedWrite<T>(task: () => Promise<T>): Promise<T> {
+  activeWriteCount += 1;
+  try {
+    return await task();
+  } finally {
+    activeWriteCount -= 1;
+  }
+}
+
+async function resyncAfterWriteFailure(): Promise<void> {
+  const prevLanguage = settings?.language;
+  const seq = ++reloadSeq;
+  try {
+    const data = await loadAppData();
+    if (seq !== reloadSeq) return;
+    presets = data.presets;
+    settings = data.settings;
+    if (prevLanguage !== settings.language) {
+      t = createTranslator(settings.language);
+      renderI18n();
+    }
+  } catch {
+    // Keep last known in-memory state if reload also fails
+  }
+  syncSettingsControls();
+  renderPresetTable();
+}
+
 async function persistPresets(
   updater: (current: Preset[]) => Preset[]
 ): Promise<{ ok: boolean; usedFallback: boolean }> {
-  const prevPresets = presets;
-  const prevSettings = { ...settings };
   try {
-    const res = await mutatePresets(updater);
+    const res = await runTrackedWrite(() => mutatePresets(updater));
     presets = res.presets;
     if (res.usedFallback) {
       settings = { ...settings, syncEnabled: false };
@@ -351,10 +400,7 @@ async function persistPresets(
     return { ok: true, usedFallback: res.usedFallback };
   } catch (err) {
     console.error('[FrameSize]', err);
-    presets = prevPresets;
-    settings = prevSettings;
-    syncSettingsControls();
-    renderPresetTable();
+    await resyncAfterWriteFailure();
     showToast(t('saveFailedNotice'));
     return { ok: false, usedFallback: false };
   }
@@ -364,10 +410,10 @@ async function persistSettings(
   updater: (current: Settings) => Settings,
   showMsg = true
 ): Promise<{ ok: boolean; usedFallback: boolean }> {
-  const prevSettings = { ...settings };
+  const prevLanguage = settings.language;
   try {
-    const res = await mutateSettings(updater);
-    const languageChanged = prevSettings.language !== res.settings.language;
+    const res = await runTrackedWrite(() => mutateSettings(updater));
+    const languageChanged = prevLanguage !== res.settings.language;
     settings = res.settings;
     if (languageChanged) {
       t = createTranslator(settings.language);
@@ -383,8 +429,7 @@ async function persistSettings(
     return { ok: true, usedFallback: res.usedFallback };
   } catch (err) {
     console.error('[FrameSize]', err);
-    settings = prevSettings;
-    syncSettingsControls();
+    await resyncAfterWriteFailure();
     showToast(t('saveFailedNotice'));
     return { ok: false, usedFallback: false };
   }
@@ -893,11 +938,10 @@ function bindEvents(): void {
       return;
     }
 
-    const prevPresets = presets;
-    const prevSettings = { ...settings };
+    const prevLanguage = settings.language;
     try {
-      const res = await enableCloudSyncLatest();
-      const languageChanged = prevSettings.language !== res.settings.language;
+      const res = await runTrackedWrite(() => enableCloudSyncLatest());
+      const languageChanged = prevLanguage !== res.settings.language;
       presets = res.presets;
       settings = res.settings;
       if (languageChanged) {
@@ -913,10 +957,7 @@ function bindEvents(): void {
       showToast(t('settingsSaved'));
     } catch (err) {
       console.error('[FrameSize]', err);
-      presets = prevPresets;
-      settings = prevSettings;
-      syncSettingsControls();
-      renderPresetTable();
+      await resyncAfterWriteFailure();
       showToast(t('saveFailedNotice'));
     }
   });
@@ -984,39 +1025,39 @@ function bindEvents(): void {
     const mode =
       document.querySelector<HTMLInputElement>('input[name="import-mode"]:checked')?.value ??
       'replace';
-    const prevPresets = presets;
-    const prevSettings = { ...settings };
     const prevLang = settings.language;
 
     try {
       let usedFallback = false;
       if (mode === 'merge') {
-        const presetsRes = await mutatePresets((current) => {
-          const existingIds = new Set(current.map((p) => p.id));
-          const appended = imported.presets.map((p) =>
-            existingIds.has(p.id)
-              ? {
-                  ...p,
-                  id: generatePresetId(),
-                }
-              : p
-          );
-          return [...current, ...appended];
-        });
+        const presetsRes = await runTrackedWrite(() =>
+          mutatePresets((current) => {
+            const existingIds = new Set(current.map((p) => p.id));
+            const appended = imported.presets.map((p) =>
+              existingIds.has(p.id)
+                ? {
+                    ...p,
+                    id: generatePresetId(),
+                  }
+                : p
+            );
+            return [...current, ...appended];
+          })
+        );
         presets = presetsRes.presets;
         usedFallback = presetsRes.usedFallback;
         if (usedFallback) {
           settings = { ...settings, syncEnabled: false };
         }
       } else {
-        if (imported.settings) {
-          const settingsRes = await mutateSettings(() => imported.settings!);
-          settings = settingsRes.settings;
-          usedFallback = usedFallback || settingsRes.usedFallback;
+        const replaceRes = await runTrackedWrite(() =>
+          replaceAppData(imported.presets, imported.settings)
+        );
+        presets = replaceRes.presets;
+        if (replaceRes.settings) {
+          settings = replaceRes.settings;
         }
-        const presetsRes = await mutatePresets(() => imported.presets);
-        presets = presetsRes.presets;
-        usedFallback = usedFallback || presetsRes.usedFallback;
+        usedFallback = replaceRes.usedFallback;
         if (usedFallback) {
           settings = { ...settings, syncEnabled: false };
         }
@@ -1031,20 +1072,7 @@ function bindEvents(): void {
       showToast(t(usedFallback ? 'syncFallbackNotice' : 'importSuccess'));
     } catch (err) {
       console.error('[FrameSize]', err);
-      try {
-        const latest = await loadAppData();
-        presets = latest.presets;
-        settings = latest.settings;
-      } catch {
-        presets = prevPresets;
-        settings = prevSettings;
-      }
-      if (settings.language !== prevLang) {
-        t = createTranslator(settings.language);
-        renderI18n();
-      }
-      syncSettingsControls();
-      renderPresetTable();
+      await resyncAfterWriteFailure();
       showToast(t('saveFailedNotice'));
     }
   });
@@ -1061,14 +1089,10 @@ export async function init(): Promise<void> {
   renderPresetTable();
   bindEvents();
 
-  if (!storageListenerRegistered && ext.storage?.onChanged) {
-    storageListenerRegistered = true;
-    ext.storage.onChanged.addListener((changes) => {
-      if (
-        changes[STORAGE_KEYS.PRESETS] ||
-        changes[STORAGE_KEYS.SETTINGS] ||
-        changes[STORAGE_KEYS.SYNC_PREF]
-      ) {
+  if (ext.storage?.onChanged) {
+    ext.storage.onChanged.addListener((changes, areaName) => {
+      if (activeWriteCount > 0) return;
+      if (shouldReloadForStorageChange(changes, areaName)) {
         void reloadFromStorage();
       }
     });

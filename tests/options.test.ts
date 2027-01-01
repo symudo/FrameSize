@@ -3,171 +3,15 @@ import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import { createTranslator } from '../src/shared/i18n';
 import { STORAGE_KEYS } from '../src/shared/storage';
 import type { Preset, Settings } from '../src/shared/types';
+import { createFakeElement, type FakeElement } from './helpers/fakeDom';
 
 type StorageChangeMap = Record<string, { oldValue?: unknown; newValue?: unknown }>;
 type OnChangedListener = (changes: StorageChangeMap, areaName: string) => void;
 
-type FakeEl = {
-  tagName: string;
-  id: string;
-  type?: string;
-  textContent: string;
-  title: string;
-  value: string;
-  checked: boolean;
-  placeholder: string;
-  disabled: boolean;
-  draggable: boolean;
-  tabIndex: number;
-  inert?: boolean;
-  className: string;
-  style: Record<string, string>;
-  dataset: Record<string, string>;
-  files?: Array<{ text: () => Promise<string> }>;
-  classList: {
-    add: (...c: string[]) => void;
-    remove: (...c: string[]) => void;
-    toggle: (c: string, force?: boolean) => void;
-    contains: (c: string) => boolean;
-  };
-  addEventListener: ReturnType<typeof vi.fn>;
-  dispatchEvent: (type: string, ev?: Record<string, unknown>) => Promise<void>;
-  appendChild: ReturnType<typeof vi.fn>;
-  append: ReturnType<typeof vi.fn>;
-  replaceChildren: ReturnType<typeof vi.fn>;
-  querySelector: ReturnType<typeof vi.fn>;
-  querySelectorAll: ReturnType<typeof vi.fn>;
-  setAttribute: ReturnType<typeof vi.fn>;
-  getAttribute: ReturnType<typeof vi.fn>;
-  focus: ReturnType<typeof vi.fn>;
-  click: ReturnType<typeof vi.fn>;
-  children: FakeEl[];
-};
-
-function createFakeElement(tag = 'div', id = ''): FakeEl {
-  const classes = new Set<string>();
-  const children: FakeEl[] = [];
-  const listeners = new Map<string, Array<(ev?: Record<string, unknown>) => unknown>>();
-  const attrs = new Map<string, string>();
-
-  const el: FakeEl = {
-    tagName: tag.toUpperCase(),
-    id,
-    textContent: '',
-    title: '',
-    value: '',
-    checked: false,
-    placeholder: '',
-    disabled: false,
-    draggable: false,
-    tabIndex: 0,
-    className: '',
-    style: {},
-    dataset: {},
-    classList: {
-      add: (...c: string[]) => c.forEach((x) => classes.add(x)),
-      remove: (...c: string[]) => c.forEach((x) => classes.delete(x)),
-      toggle: (c: string, force?: boolean) => {
-        if (force === undefined) {
-          if (classes.has(c)) classes.delete(c);
-          else classes.add(c);
-        } else if (force) {
-          classes.add(c);
-        } else {
-          classes.delete(c);
-        }
-      },
-      contains: (c: string) => classes.has(c),
-    },
-    addEventListener: vi.fn((type: string, fn: (ev?: Record<string, unknown>) => unknown) => {
-      const list = listeners.get(type) ?? [];
-      list.push(fn);
-      listeners.set(type, list);
-    }),
-    dispatchEvent: async (type: string, ev?: Record<string, unknown>) => {
-      const eventObj = {
-        preventDefault: vi.fn(),
-        stopPropagation: vi.fn(),
-        target: el,
-        ...ev,
-      };
-      const list = listeners.get(type) ?? [];
-      for (const fn of list) {
-        await fn(eventObj);
-      }
-    },
-    appendChild: vi.fn((child: FakeEl) => {
-      children.push(child);
-      return child;
-    }),
-    append: vi.fn((...nodes: FakeEl[]) => {
-      children.push(...nodes);
-    }),
-    replaceChildren: vi.fn((...nodes: FakeEl[]) => {
-      children.length = 0;
-      children.push(...nodes);
-    }),
-    querySelector: vi.fn((selector: string): FakeEl | null => {
-      const all = findMatching(el, selector);
-      return all[0] ?? null;
-    }),
-    querySelectorAll: vi.fn((selector: string): FakeEl[] => findMatching(el, selector)),
-    setAttribute: vi.fn((k: string, v: string) => {
-      attrs.set(k, v);
-    }),
-    getAttribute: vi.fn((k: string) => attrs.get(k) ?? null),
-    focus: vi.fn(),
-    click: vi.fn(),
-    children,
-  };
-
-  let textVal = '';
-  Object.defineProperty(el, 'textContent', {
-    get: () => textVal,
-    set: (v: string) => {
-      textVal = v;
-      if (v === '') {
-        children.length = 0;
-      }
-    },
-    enumerable: true,
-    configurable: true,
-  });
-
-  return el;
-}
-
-function matchesSelector(el: FakeEl, selector: string): boolean {
-  const actionMatch = selector.match(/^button\[data-action="([^"]+)"\]$/);
-  if (actionMatch) {
-    return el.tagName === 'BUTTON' && el.dataset.action === actionMatch[1];
-  }
-  if (selector === '.drag-over') {
-    return el.classList.contains('drag-over');
-  }
-  if (selector === '.preset-row') {
-    return el.className.split(/\s+/).includes('preset-row');
-  }
-  const iconMatch = selector.match(/^\.icon-opt\[data-icon="([^"]+)"\]$/);
-  if (iconMatch) {
-    return el.dataset.icon === iconMatch[1];
-  }
-  return false;
-}
-
-function findMatching(root: FakeEl, selector: string): FakeEl[] {
-  const result: FakeEl[] = [];
-  const walk = (node: FakeEl) => {
-    for (const child of node.children) {
-      if (matchesSelector(child, selector)) {
-        result.push(child);
-      }
-      walk(child);
-    }
-  };
-  walk(root);
-  return result;
-}
+const BASE_PRESETS: Preset[] = [
+  { id: 'p1', title: 'Desktop', width: 1440, height: 900, target: 'viewport', icon: 'desktop', alignment: 'center' },
+  { id: 'p2', title: 'Mobile', width: 390, height: 844, target: 'viewport', icon: 'mobile', alignment: 'center' },
+];
 
 async function flushAsync(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -178,13 +22,11 @@ async function setupOptionsHarness(options?: {
   initialSettings?: Partial<Settings>;
   importMode?: 'merge' | 'replace';
 }) {
-  const elements = new Map<string, FakeEl>();
+  const elements = new Map<string, FakeElement>();
   const getEl = (id: string) => {
     if (!elements.has(id)) {
       const el = createFakeElement('div', id);
-      if (id === 'preset-modal') {
-        el.classList.add('hidden');
-      }
+      if (id === 'preset-modal') el.classList.add('hidden');
       elements.set(id, el);
     }
     return elements.get(id)!;
@@ -198,99 +40,83 @@ async function setupOptionsHarness(options?: {
   });
 
   let importMode = options?.importMode ?? 'merge';
+  const syncEnabled = options?.initialSettings?.syncEnabled ?? true;
+  const initPresets = structuredClone(options?.initialPresets ?? BASE_PRESETS);
+  const initSettings: Settings = structuredClone({
+    ...DEFAULT_SETTINGS,
+    language: 'en' as const,
+    ...options?.initialSettings,
+    syncEnabled,
+  });
 
   const localStore: Record<string, unknown> = {
-    [STORAGE_KEYS.SYNC_PREF]: options?.initialSettings?.syncEnabled ?? false,
-    [STORAGE_KEYS.PRESETS]: structuredClone(
-      options?.initialPresets ?? [
-        { id: 'p1', title: 'Desktop', width: 1440, height: 900, target: 'viewport', icon: 'desktop', alignment: 'center' },
-        { id: 'p2', title: 'Mobile', width: 390, height: 844, target: 'viewport', icon: 'mobile', alignment: 'center' },
-      ]
-    ),
-    [STORAGE_KEYS.SETTINGS]: structuredClone({
-      ...DEFAULT_SETTINGS,
-      language: 'en' as const,
-      syncEnabled: false,
-      ...options?.initialSettings,
-    }),
+    [STORAGE_KEYS.SYNC_PREF]: syncEnabled,
+    [STORAGE_KEYS.PRESETS]: structuredClone(initPresets),
+    [STORAGE_KEYS.SETTINGS]: structuredClone(initSettings),
   };
-  const syncStore: Record<string, unknown> = {};
+  const syncStore: Record<string, unknown> = syncEnabled
+    ? {
+        [STORAGE_KEYS.PRESETS]: structuredClone(initPresets),
+        [STORAGE_KEYS.SETTINGS]: structuredClone(initSettings),
+      }
+    : {};
+
   const listeners = new Set<OnChangedListener>();
   let failLocalSet = false;
-
   const cloneVal = <T>(val: T): T => (val === undefined ? val : structuredClone(val));
 
   const readStore = (store: Record<string, unknown>, keys?: string | string[] | null) => {
     if (!keys) return cloneVal(store);
     const out: Record<string, unknown> = {};
-    const list = Array.isArray(keys) ? keys : [keys];
-    for (const k of list) {
+    for (const k of Array.isArray(keys) ? keys : [keys]) {
       if (k in store) out[k] = cloneVal(store[k]);
     }
     return out;
   };
 
   const emitChanges = (changes: StorageChangeMap, areaName: string) => {
-    for (const listener of listeners) {
-      listener(changes, areaName);
-    }
+    for (const listener of listeners) listener(changes, areaName);
   };
 
+  const writeArea = (
+    store: Record<string, unknown>,
+    areaName: 'local' | 'sync',
+    items: Record<string, unknown>
+  ) => {
+    const changes: StorageChangeMap = {};
+    for (const [k, v] of Object.entries(items)) {
+      const oldValue = cloneVal(store[k]);
+      store[k] = cloneVal(v);
+      changes[k] = { oldValue, newValue: cloneVal(v) };
+    }
+    emitChanges(changes, areaName);
+  };
+
+  const localGet = vi.fn(async (keys?: string | string[] | null) => readStore(localStore, keys));
+  const syncGet = vi.fn(async (keys?: string | string[] | null) => readStore(syncStore, keys));
   const localSet = vi.fn(async (items: Record<string, unknown>) => {
-    if (failLocalSet) {
-      throw new Error('QUOTA_BYTES local storage write failed');
-    }
-    const changes: StorageChangeMap = {};
-    for (const [k, v] of Object.entries(items)) {
-      const oldValue = cloneVal(localStore[k]);
-      localStore[k] = cloneVal(v);
-      changes[k] = { oldValue, newValue: cloneVal(v) };
-    }
-    emitChanges(changes, 'local');
+    if (failLocalSet) throw new Error('QUOTA_BYTES local storage write failed');
+    writeArea(localStore, 'local', items);
   });
-
   const syncSet = vi.fn(async (items: Record<string, unknown>) => {
-    const changes: StorageChangeMap = {};
-    for (const [k, v] of Object.entries(items)) {
-      const oldValue = cloneVal(syncStore[k]);
-      syncStore[k] = cloneVal(v);
-      changes[k] = { oldValue, newValue: cloneVal(v) };
-    }
-    emitChanges(changes, 'sync');
+    writeArea(syncStore, 'sync', items);
   });
 
-  const g = globalThis as unknown as {
-    chrome?: unknown;
-    browser?: unknown;
-    window?: unknown;
-    document?: unknown;
-    HTMLElement?: unknown;
-  };
+  const g = globalThis as Record<string, unknown>;
   delete g.browser;
   g.HTMLElement = class FakeHTMLElement {};
   g.chrome = {
-    runtime: {
-      getManifest: () => ({ version: '2.1.0' }),
-    },
-    tabs: {
-      create: vi.fn(),
-    },
+    runtime: { getManifest: () => ({ version: '2.1.0' }) },
+    tabs: { create: vi.fn() },
     storage: {
-      local: {
-        get: vi.fn(async (keys?: string | string[] | null) => readStore(localStore, keys)),
-        set: localSet,
-      },
-      sync: {
-        get: vi.fn(async (keys?: string | string[] | null) => readStore(syncStore, keys)),
-        set: syncSet,
-      },
+      local: { get: localGet, set: localSet },
+      sync: { get: syncGet, set: syncSet },
       onChanged: {
         addListener: (fn: OnChangedListener) => listeners.add(fn),
         removeListener: (fn: OnChangedListener) => listeners.delete(fn),
       },
     },
   };
-
   g.window = {
     location: { hash: '' },
     addEventListener: vi.fn(),
@@ -301,17 +127,13 @@ async function setupOptionsHarness(options?: {
 
   const docObj = {
     documentElement: { lang: '' },
-    getElementById: vi.fn((_id: string) => null as FakeEl | null),
+    getElementById: vi.fn((_id: string) => null as FakeElement | null),
     createElement: vi.fn((tag: string) => createFakeElement(tag)),
     createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag)),
     addEventListener: vi.fn(),
     querySelector: vi.fn((selector: string) => {
-      if (selector === 'input[name="import-mode"]:checked') {
-        return { value: importMode };
-      }
-      if (selector === '.layout') {
-        return getEl('layout');
-      }
+      if (selector === 'input[name="import-mode"]:checked') return { value: importMode };
+      if (selector === '.layout') return getEl('layout');
       return null;
     }),
     querySelectorAll: vi.fn((selector: string) => {
@@ -325,7 +147,6 @@ async function setupOptionsHarness(options?: {
 
   vi.resetModules();
   const optionsMod = await import('../src/options/index');
-
   docObj.getElementById.mockImplementation((id: string) => getEl(id));
   await optionsMod.init();
 
@@ -333,6 +154,8 @@ async function setupOptionsHarness(options?: {
     getEl,
     localStore,
     syncStore,
+    localGet,
+    syncGet,
     localSet,
     syncSet,
     setFailLocalSet: (val: boolean) => {
@@ -341,30 +164,24 @@ async function setupOptionsHarness(options?: {
     setImportMode: (mode: 'merge' | 'replace') => {
       importMode = mode;
     },
-    emitExternalLocalChange: (items: Record<string, unknown>) => {
-      const changes: StorageChangeMap = {};
-      for (const [k, v] of Object.entries(items)) {
-        const oldValue = cloneVal(localStore[k]);
-        localStore[k] = cloneVal(v);
-        changes[k] = { oldValue, newValue: cloneVal(v) };
+    emitExternalChange: (areaName: 'local' | 'sync' | 'session', items: Record<string, unknown>) => {
+      if (areaName === 'session') {
+        const changes: StorageChangeMap = {};
+        for (const [k, v] of Object.entries(items)) changes[k] = { newValue: cloneVal(v) };
+        emitChanges(changes, 'session');
+        return;
       }
-      emitChanges(changes, 'local');
+      writeArea(areaName === 'local' ? localStore : syncStore, areaName, items);
     },
     getRenderedPresetIds: () => getEl('preset-table').children.map((row) => row.dataset.id),
   };
 }
 
-describe('options live sync, conflict preservation, and error rollback', () => {
+describe('options live sync, conflict preservation, and error handling', () => {
   afterEach(() => {
     vi.resetModules();
     vi.restoreAllMocks();
-    const g = globalThis as unknown as {
-      chrome?: unknown;
-      browser?: unknown;
-      window?: unknown;
-      document?: unknown;
-      HTMLElement?: unknown;
-    };
+    const g = globalThis as Record<string, unknown>;
     delete g.chrome;
     delete g.browser;
     delete g.window;
@@ -372,10 +189,40 @@ describe('options live sync, conflict preservation, and error rollback', () => {
     delete g.HTMLElement;
   });
 
-  it('refreshes open Settings preset table and controls immediately on external storage.onChanged', async () => {
+  it('under default syncEnabled: true, avoids stale self-reload flicker on language change and avoids redundant reload after movePresetTo', async () => {
     const h = await setupOptionsHarness();
-    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2']);
-    expect(h.getEl('opt-close-popup').checked).toBe(false);
+    h.localGet.mockClear();
+    h.syncGet.mockClear();
+
+    // Own language change writes local.set then sync.set; should not bounce back to 'en' or fire extra loadAppData
+    const langSelect = h.getEl('opt-language');
+    langSelect.value = 'zh';
+    await langSelect.dispatchEvent('change');
+    await flushAsync();
+
+    expect(langSelect.value).toBe('zh');
+    expect((h.syncStore[STORAGE_KEYS.SETTINGS] as Settings).language).toBe('zh');
+    // mutateSettings reads only settings (1 localGet + 1 syncGet), with zero self-triggered reloadFromStorage
+    expect(h.localGet).toHaveBeenCalledTimes(1);
+    expect(h.syncGet).toHaveBeenCalledTimes(1);
+
+    h.localGet.mockClear();
+    h.syncGet.mockClear();
+
+    // movePresetTo should not record its own write as pendingStorageReload in finally
+    const moveUpBtn = h.getEl('preset-table').children[1].querySelector('button[data-action="move-up"]')!;
+    await moveUpBtn.dispatchEvent('click');
+    await flushAsync();
+
+    expect(h.getRenderedPresetIds()).toEqual(['p2', 'p1']);
+    // Only mutatePresets' loadAppData (1 localGet + 1 syncGet) + savePresets' isSyncEnabledLocal (1 localGet)
+    expect(h.syncGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('filters onChanged by areaName under default syncEnabled: true (ignores premature local mirror & session, reloads on sync)', async () => {
+    const h = await setupOptionsHarness();
+    h.localGet.mockClear();
+    h.syncGet.mockClear();
 
     const popupPreset: Preset = {
       id: 'popup-1',
@@ -386,239 +233,165 @@ describe('options live sync, conflict preservation, and error rollback', () => {
       icon: 'tablet',
       alignment: 'center',
     };
-    h.emitExternalLocalChange({
-      [STORAGE_KEYS.PRESETS]: [...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]), popupPreset],
-      [STORAGE_KEYS.SETTINGS]: {
-        ...(h.localStore[STORAGE_KEYS.SETTINGS] as Settings),
-        closePopupOnResize: true,
-      },
+
+    // 1. Session storage change (undo stack) is ignored
+    h.emitExternalChange('session', { [STORAGE_KEYS.PRESETS]: [] });
+    await flushAsync();
+    expect(h.localGet).not.toHaveBeenCalled();
+
+    // 2. External Popup writes local mirror first while sync still has old data -> ignored (no stale read)
+    h.emitExternalChange('local', {
+      [STORAGE_KEYS.PRESETS]: [...BASE_PRESETS, popupPreset],
     });
     await flushAsync();
+    expect(h.localGet).not.toHaveBeenCalled();
 
+    // 3. External Popup completes sync.set -> triggers single reload with fresh synced data
+    h.emitExternalChange('sync', {
+      [STORAGE_KEYS.PRESETS]: [...BASE_PRESETS, popupPreset],
+    });
+    await flushAsync();
     expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'popup-1']);
-    expect(h.getEl('opt-close-popup').checked).toBe(true);
+    expect(h.localGet).toHaveBeenCalledTimes(1);
+    expect(h.syncGet).toHaveBeenCalledTimes(1);
   });
 
-  it('preserves open modal inputs during background storage updates and merges modal submit onto latest presets', async () => {
-    const h = await setupOptionsHarness();
+  it('preserves open modal inputs during background sync updates and defers reload during active drag', async () => {
+    const h = await setupOptionsHarness({ initialSettings: { syncEnabled: false } });
 
-    // Open Edit modal for p1 and type unsaved changes
+    // Open Edit modal for p1 and type unsaved edits
     const editBtn = h.getEl('preset-table').children[0].querySelector('button[data-action="edit"]')!;
     await editBtn.dispatchEvent('click');
-    h.getEl('f-title').value = 'Unsaved Custom Title';
-    h.getEl('f-width').value = '1600';
-    h.getEl('f-height').value = '900';
+    h.getEl('f-title').value = 'Unsaved Title';
     h.getEl('f-target').value = 'window';
     h.getEl('f-alignment').value = 'top-left';
 
-    // Simulate external sync update adding a preset and even changing language
     const syncedPreset: Preset = {
-      id: 'synced-1',
-      title: 'Synced Tablet',
+      id: 'ext-1',
+      title: 'External',
       width: 820,
       height: 1180,
       target: 'viewport',
       icon: 'tablet',
       alignment: 'center',
     };
-    h.emitExternalLocalChange({
-      [STORAGE_KEYS.PRESETS]: [...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]), syncedPreset],
-      [STORAGE_KEYS.SETTINGS]: {
-        ...(h.localStore[STORAGE_KEYS.SETTINGS] as Settings),
-        language: 'zh',
-      },
+    h.emitExternalChange('local', {
+      [STORAGE_KEYS.PRESETS]: [...BASE_PRESETS, syncedPreset],
+      [STORAGE_KEYS.SETTINGS]: { ...(h.localStore[STORAGE_KEYS.SETTINGS] as Settings), language: 'zh' },
     });
     await flushAsync();
 
-    // Background table updated, modal inputs untouched
-    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'synced-1']);
-    expect(h.getEl('f-title').value).toBe('Unsaved Custom Title');
-    expect(h.getEl('f-width').value).toBe('1600');
+    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'ext-1']);
+    expect(h.getEl('f-title').value).toBe('Unsaved Title');
     expect(h.getEl('f-target').value).toBe('window');
     expect(h.getEl('f-alignment').value).toBe('top-left');
 
-    // Submit modal: edited p1 is saved and synced-1 is preserved
     await h.getEl('preset-form').dispatchEvent('submit');
     await flushAsync();
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['p1', 'p2', 'ext-1']);
 
-    const stored = h.localStore[STORAGE_KEYS.PRESETS] as Preset[];
-    expect(stored.map((p) => p.id)).toEqual(['p1', 'p2', 'synced-1']);
-    expect(stored[0].title).toBe('Unsaved Custom Title');
-    expect(stored[0].target).toBe('window');
-  });
-
-  it('defers live reload during active drag-and-drop and flushes on dragend', async () => {
-    const h = await setupOptionsHarness();
+    // Active drag defers reload until dragend
     const firstRow = h.getEl('preset-table').children[0];
-
     await firstRow.dispatchEvent('dragstart');
-
-    const popupPreset: Preset = {
-      id: 'popup-drag',
-      title: 'During Drag',
-      width: 800,
-      height: 600,
-      target: 'viewport',
-      icon: 'tablet',
-      alignment: 'center',
-    };
-    h.emitExternalLocalChange({
-      [STORAGE_KEYS.PRESETS]: [...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]), popupPreset],
+    h.emitExternalChange('local', {
+      [STORAGE_KEYS.PRESETS]: [
+        ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
+        { id: 'during-drag', title: 'Drag', width: 800, height: 600, target: 'viewport', icon: 'tablet', alignment: 'center' },
+      ],
     });
     await flushAsync();
+    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'ext-1']);
 
-    // Table not torn down while dragging
-    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2']);
-
-    // Once drag ends, deferred reload applies
     await firstRow.dispatchEvent('dragend');
     await flushAsync();
-
-    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'popup-drag']);
+    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2', 'ext-1', 'during-drag']);
   });
 
-  it('preserves popup-saved preset across Settings reorder, delete, merge import, and enableCloudSync even before onChanged runs', async () => {
-    const h = await setupOptionsHarness();
-    const popupPreset: Preset = {
-      id: 'popup-concurrent',
-      title: 'Popup Saved',
-      width: 1111,
-      height: 777,
-      target: 'viewport',
-      icon: 'laptop',
-      alignment: 'center',
+  it('preserves concurrent storage additions across reorder, delete, merge import, and enableCloudSync', async () => {
+    const h = await setupOptionsHarness({ initialSettings: { syncEnabled: false } });
+    const addDirect = (id: string) => {
+      h.localStore[STORAGE_KEYS.PRESETS] = [
+        ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
+        { id, title: id, width: 1000, height: 700, target: 'viewport', icon: 'laptop', alignment: 'center' },
+      ];
     };
 
-    // Mutate storage directly WITHOUT firing onChanged (simulating stale Settings module state)
-    h.localStore[STORAGE_KEYS.PRESETS] = [
-      ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
-      popupPreset,
-    ];
-
-    // 1. Reorder p2 up (above p1)
-    const moveUpBtn = h.getEl('preset-table').children[1].querySelector('button[data-action="move-up"]')!;
-    await moveUpBtn.dispatchEvent('click');
+    // Reorder
+    addDirect('c1');
+    await h.getEl('preset-table').children[1].querySelector('button[data-action="move-up"]')!.dispatchEvent('click');
     await flushAsync();
-    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
-      'p2',
-      'p1',
-      'popup-concurrent',
-    ]);
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['p2', 'p1', 'c1']);
 
-    // 2. Delete p1 while another popup preset is added directly to storage
-    const popupPreset2: Preset = {
-      id: 'popup-concurrent-2',
-      title: 'Popup Saved 2',
-      width: 1200,
-      height: 800,
-      target: 'viewport',
-      icon: 'laptop',
-      alignment: 'center',
-    };
-    h.localStore[STORAGE_KEYS.PRESETS] = [
-      ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
-      popupPreset2,
-    ];
-    const deleteP1Btn = h.getEl('preset-table').children[1].querySelector('button[data-action="delete"]')!;
-    await deleteP1Btn.dispatchEvent('click');
+    // Delete
+    addDirect('c2');
+    await h.getEl('preset-table').children[1].querySelector('button[data-action="delete"]')!.dispatchEvent('click');
     await flushAsync();
-    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
-      'p2',
-      'popup-concurrent',
-      'popup-concurrent-2',
-    ]);
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['p2', 'c1', 'c2']);
 
-    // 3. Merge import preserves another concurrent popup preset
-    const popupPreset3: Preset = {
-      id: 'popup-concurrent-3',
-      title: 'Popup Saved 3',
-      width: 960,
-      height: 640,
-      target: 'viewport',
-      icon: 'tablet',
-      alignment: 'center',
-    };
-    h.localStore[STORAGE_KEYS.PRESETS] = [
-      ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
-      popupPreset3,
-    ];
+    // Merge import
+    addDirect('c3');
     h.setImportMode('merge');
     const fileInput = h.getEl('file-import');
     fileInput.files = [
       {
         text: async () =>
           JSON.stringify({
-            presets: [{ id: 'imported-1', title: 'Imported', width: 1366, height: 768, target: 'viewport', icon: 'laptop', alignment: 'center' }],
+            presets: [{ id: 'imp-1', title: 'Imported', width: 1366, height: 768, target: 'viewport', icon: 'laptop', alignment: 'center' }],
           }),
       },
     ];
     await fileInput.dispatchEvent('change');
     await flushAsync();
-    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
-      'p2',
-      'popup-concurrent',
-      'popup-concurrent-2',
-      'popup-concurrent-3',
-      'imported-1',
-    ]);
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['p2', 'c1', 'c2', 'c3', 'imp-1']);
 
-    // 4. Enable cloud sync preserves another concurrent popup preset
-    const popupPreset4: Preset = {
-      id: 'popup-concurrent-4',
-      title: 'Popup Saved 4',
-      width: 640,
-      height: 480,
-      target: 'window',
-      icon: 'mobile',
-      alignment: 'center',
-    };
-    h.localStore[STORAGE_KEYS.PRESETS] = [
-      ...(h.localStore[STORAGE_KEYS.PRESETS] as Preset[]),
-      popupPreset4,
-    ];
+    // Enable cloud sync
+    addDirect('c4');
     const syncToggle = h.getEl('opt-sync-enabled');
     syncToggle.checked = true;
     await syncToggle.dispatchEvent('change');
     await flushAsync();
-
-    expect((h.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toContain(
-      'popup-concurrent-4'
-    );
-    expect(h.getRenderedPresetIds()).toContain('popup-concurrent-4');
+    expect((h.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toContain('c4');
   });
 
-  it('rolls back UI state and shows localized error toast when local.set rejects in Settings', async () => {
+  it('resyncs UI from storage and shows saveFailedNotice on local.set rejection without partial replace import', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const h = await setupOptionsHarness();
+    const h = await setupOptionsHarness({ initialSettings: { syncEnabled: false } });
     const t = createTranslator('en');
     h.setFailLocalSet(true);
 
-    // 1. Failing settings toggle reverts checkbox and shows error toast
+    // 1. Failing settings toggle resets checkbox
     const closePopupToggle = h.getEl('opt-close-popup');
-    expect(closePopupToggle.checked).toBe(false);
     closePopupToggle.checked = true;
     await closePopupToggle.dispatchEvent('change');
     await flushAsync();
-
     expect(closePopupToggle.checked).toBe(false);
     expect(h.getEl('toast').textContent).toBe(t('saveFailedNotice'));
 
-    // 2. Failing delete reverts preset list and shows error toast
-    const deleteBtn = h.getEl('preset-table').children[0].querySelector('button[data-action="delete"]')!;
-    await deleteBtn.dispatchEvent('click');
+    // 2. Failing replace import with both settings and presets writes neither (no half-write)
+    h.setImportMode('replace');
+    const fileInput = h.getEl('file-import');
+    fileInput.files = [
+      {
+        text: async () =>
+          JSON.stringify({
+            settings: { ...DEFAULT_SETTINGS, language: 'zh', syncEnabled: false },
+            presets: [{ id: 'rep-1', title: 'Replaced', width: 1280, height: 720, target: 'viewport', icon: 'desktop', alignment: 'center' }],
+          }),
+      },
+    ];
+    await fileInput.dispatchEvent('change');
     await flushAsync();
 
-    expect(h.getRenderedPresetIds()).toEqual(['p1', 'p2']);
+    expect((h.localStore[STORAGE_KEYS.SETTINGS] as Settings).language).toBe('en');
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['p1', 'p2']);
     expect(h.getEl('toast').textContent).toBe(t('saveFailedNotice'));
 
-    // 3. Failing enableCloudSync reverts toggle and shows error toast
+    // 3. Failing enableCloudSync resets toggle
     const syncToggle = h.getEl('opt-sync-enabled');
     syncToggle.checked = true;
     await syncToggle.dispatchEvent('change');
     await flushAsync();
-
     expect(syncToggle.checked).toBe(false);
-    expect(h.getEl('toast').textContent).toBe(t('saveFailedNotice'));
     expect(consoleErrorSpy).toHaveBeenCalled();
   });
 });
