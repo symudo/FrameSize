@@ -44,11 +44,9 @@ function matchesSelector(el: FakeElement, selector: string): boolean {
   if (actionMatch) {
     return el.tagName === 'BUTTON' && el.dataset.action === actionMatch[1];
   }
-  if (selector === '.drag-over') {
-    return el.classList.contains('drag-over');
-  }
-  if (selector === '.preset-row') {
-    return el.className.split(/\s+/).includes('preset-row');
+  if (selector.startsWith('.') && !selector.includes('[') && !selector.includes(' ')) {
+    const cls = selector.slice(1);
+    return el.classList.contains(cls) || el.className.split(/\s+/).includes(cls);
   }
   const iconMatch = selector.match(/^\.icon-opt\[data-icon="([^"]+)"\]$/);
   if (iconMatch) {

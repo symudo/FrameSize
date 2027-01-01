@@ -1031,4 +1031,52 @@ describe('options page shortcut conflict UX', () => {
       harness.getEl('preset-table').children[0].querySelector('.kbd')?.classList.contains('kbd-conflict')
     ).toBe(true);
   });
+
+  it('localizes preset target badges, Auto dimensions, and document.title across EN and ZH', async () => {
+    const h = await setupOptionsHarness({
+      initialSettings: { language: 'zh', syncEnabled: false },
+      initialPresets: [
+        {
+          id: 'p-vp',
+          title: 'Mobile Auto',
+          width: 390,
+          height: null,
+          target: 'viewport',
+          icon: 'mobile',
+          alignment: 'center',
+        },
+        {
+          id: 'p-win',
+          title: 'Window Auto',
+          width: null,
+          height: 900,
+          target: 'window',
+          icon: 'desktop',
+          alignment: 'center',
+        },
+      ],
+    });
+
+    expect((globalThis.document as { title?: string }).title).toBe('FrameSize 设置');
+
+    const zhRows = h.getEl('preset-table').children;
+    expect(zhRows).toHaveLength(2);
+    expect(zhRows[0].querySelector('.badge')?.textContent).toBe('视口');
+    expect(zhRows[0].querySelector('.row-sub')?.children[0]?.textContent).toBe('390 × 自动');
+    expect(zhRows[1].querySelector('.badge')?.textContent).toBe('窗口');
+    expect(zhRows[1].querySelector('.row-sub')?.children[0]?.textContent).toBe('自动 × 900');
+
+    // Switch language to English and verify title, badges, and Auto dimensions update
+    const langSelect = h.getEl('opt-language');
+    langSelect.value = 'en';
+    await langSelect.dispatchEvent('change');
+    await flushAsync();
+
+    expect((globalThis.document as { title?: string }).title).toBe('FrameSize Settings');
+    const enRows = h.getEl('preset-table').children;
+    expect(enRows[0].querySelector('.badge')?.textContent).toBe('Viewport');
+    expect(enRows[0].querySelector('.row-sub')?.children[0]?.textContent).toBe('390 × Auto');
+    expect(enRows[1].querySelector('.badge')?.textContent).toBe('Window');
+    expect(enRows[1].querySelector('.row-sub')?.children[0]?.textContent).toBe('Auto × 900');
+  });
 });

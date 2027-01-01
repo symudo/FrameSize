@@ -123,6 +123,15 @@ export interface ExportBundle {
   settings: Settings;
 }
 
+export type BackgroundErrorCode = 'NO_ACTIVE_WINDOW' | 'PRESET_NOT_FOUND';
+
+export interface RuntimeResponse<T = unknown> {
+  ok: boolean;
+  data?: T;
+  error?: string;
+  errorCode?: BackgroundErrorCode;
+}
+
 export type RuntimeMessage =
   | { type: 'GET_CURRENT_DIMENSIONS'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'APPLY_RESIZE'; payload: ResizePayload }

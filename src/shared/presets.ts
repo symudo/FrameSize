@@ -4,8 +4,12 @@ export function generatePresetId(): string {
   return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7).padEnd(5, '0')}`;
 }
 
-export function formatPresetDimensions(width: number | null, height: number | null): string {
-  return `${width ?? 'Auto'} × ${height ?? 'Auto'}`;
+export function formatPresetDimensions(
+  width: number | null,
+  height: number | null,
+  autoLabel = 'Auto'
+): string {
+  return `${width ?? autoLabel} × ${height ?? autoLabel}`;
 }
 
 export function parseDimensionInputs(

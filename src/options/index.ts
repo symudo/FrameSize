@@ -107,6 +107,7 @@ function populateSelect(
 
 function renderI18n(): void {
   applyDocumentLanguage(settings.language);
+  document.title = t('optionsPageTitle');
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
   const ver = ext.runtime?.getManifest?.()?.version;
   if (ver) {
@@ -681,12 +682,12 @@ function renderPresetTable(): void {
     sub.className = 'row-sub';
 
     const dims = document.createElement('span');
-    dims.textContent = formatPresetDimensions(preset.width, preset.height);
+    dims.textContent = formatPresetDimensions(preset.width, preset.height, t('auto'));
     sub.appendChild(dims);
 
     const badge = document.createElement('span');
     badge.className = `badge ${preset.target === 'viewport' ? 'badge-vp' : 'badge-win'}`;
-    badge.textContent = preset.target === 'viewport' ? 'Viewport' : 'Window';
+    badge.textContent = preset.target === 'viewport' ? t('currentViewport') : t('currentWindow');
     sub.appendChild(badge);
 
     const align = document.createElement('span');
@@ -1123,7 +1124,7 @@ function bindEvents(): void {
 
     const item: Preset = {
       id: editingPresetId ?? generatePresetId(),
-      title: title || formatPresetDimensions(width, height),
+      title: title || formatPresetDimensions(width, height, t('auto')),
       width,
       height,
       target: $<HTMLSelectElement>('f-target').value as ResizeTarget,

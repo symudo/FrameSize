@@ -17,10 +17,12 @@ import {
   type BrowserCommandShortcut,
 } from '../shared/shortcuts';
 import type {
+  BackgroundErrorCode,
   CurrentDimensions,
   Preset,
   ResizeTarget,
   RuntimeMessage,
+  RuntimeResponse,
   ScreenWorkArea,
   Settings,
 } from '../shared/types';
@@ -63,20 +65,47 @@ async function getPopupWindowId(): Promise<number | undefined> {
   return undefined;
 }
 
+type PopupErrorCode = BackgroundErrorCode | 'BACKGROUND_ERROR';
+
+const ERROR_CODE_I18N_KEY: Record<PopupErrorCode, I18nKey> = {
+  NO_ACTIVE_WINDOW: 'errorNoActiveWindow',
+  PRESET_NOT_FOUND: 'errorPresetNotFound',
+  BACKGROUND_ERROR: 'errorBackground',
+};
+
+function isKnownBackgroundErrorCode(code: unknown): code is BackgroundErrorCode {
+  return code === 'NO_ACTIVE_WINDOW' || code === 'PRESET_NOT_FOUND';
+}
+
+class PopupBackgroundError extends Error {
+  readonly code?: PopupErrorCode;
+
+  constructor(message: string, code?: PopupErrorCode) {
+    super(message);
+    this.name = 'PopupBackgroundError';
+    this.code = code;
+  }
+}
+
 function showErrorToast(err: unknown): void {
-  const msg = err instanceof Error ? err.message : String(err);
   console.error('[FrameSize]', err);
-  showToast(msg || 'Operation failed');
+  if (err instanceof PopupBackgroundError && err.code) {
+    showToast(t(ERROR_CODE_I18N_KEY[err.code]));
+    return;
+  }
+  showToast(t('errorOperationFailed'));
 }
 
 async function sendBg<T>(message: RuntimeMessage): Promise<T> {
-  const res = (await ext.runtime.sendMessage(message)) as {
-    ok: boolean;
-    data?: T;
-    error?: string;
-  };
+  const res = (await ext.runtime.sendMessage(message)) as RuntimeResponse<T> | undefined;
   if (!res?.ok) {
-    throw new Error(res?.error || 'Background error');
+    if (isKnownBackgroundErrorCode(res?.errorCode)) {
+      throw new PopupBackgroundError(res.error || res.errorCode, res.errorCode);
+    }
+    if (!res?.error) {
+      throw new PopupBackgroundError('Background error', 'BACKGROUND_ERROR');
+    }
+    throw new PopupBackgroundError(res.error);
   }
   return res.data as T;
 }
@@ -418,7 +447,7 @@ function renderPresets(): void {
 
     const dimsEl = document.createElement('span');
     dimsEl.className = 'preset-dims';
-    dimsEl.textContent = formatPresetDimensions(preset.width, preset.height);
+    dimsEl.textContent = formatPresetDimensions(preset.width, preset.height, t('auto'));
     right.appendChild(dimsEl);
 
     let shortcutDescEl: HTMLSpanElement | null = null;
@@ -527,7 +556,7 @@ async function saveNewPreset(
 ): Promise<void> {
   const newPreset: Preset = {
     id: generatePresetId(),
-    title: formatPresetDimensions(width, height),
+    title: formatPresetDimensions(width, height, t('auto')),
     width,
     height,
     target,
@@ -549,20 +578,31 @@ async function saveNewPreset(
   }
 }
 
+function formatToolbarTooltip(labelKey: I18nKey, commandName: string): string {
+  const baseLabel = t(labelKey);
+  const shortcut = browserCommands.find((cmd) => cmd.name === commandName)?.shortcut?.trim();
+  if (!shortcut) {
+    return baseLabel;
+  }
+  return t('toolbarShortcutTemplate')
+    .replace('{label}', baseLabel)
+    .replace('{shortcut}', shortcut);
+}
+
 function applyStaticLabels(): void {
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
 
   const btnCenter = $<HTMLButtonElement>('btn-center');
   setIconContent(btnCenter, createUiIcon('center'));
-  setAccessibleButtonLabel(btnCenter, t('centerTitle'));
+  setAccessibleButtonLabel(btnCenter, formatToolbarTooltip('centerTitle', 'center-window'));
 
   const btnRotate = $<HTMLButtonElement>('btn-rotate');
   setIconContent(btnRotate, createUiIcon('rotate'));
-  setAccessibleButtonLabel(btnRotate, t('rotateTitle'));
+  setAccessibleButtonLabel(btnRotate, formatToolbarTooltip('rotateTitle', 'rotate-window'));
 
   const btnUndo = $<HTMLButtonElement>('btn-undo');
   setIconContent(btnUndo, createUiIcon('undo'));
-  setAccessibleButtonLabel(btnUndo, t('undoTitle'));
+  setAccessibleButtonLabel(btnUndo, formatToolbarTooltip('undoTitle', 'undo-resize'));
 
   const btnMax = $<HTMLButtonElement>('btn-maximize');
   setIconContent(btnMax, createUiIcon('maximize'));

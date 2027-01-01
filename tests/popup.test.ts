@@ -1124,7 +1124,12 @@ function makeDims(overrides: Partial<CurrentDimensions> = {}): CurrentDimensions
 }
 
 async function setupPopupHarness(
-  sendMessageImpl: (msg: unknown) => Promise<unknown>
+  sendMessageImpl: (msg: unknown) => Promise<unknown>,
+  opts: {
+    language?: 'auto' | 'en' | 'zh';
+    presets?: Preset[];
+    commands?: chrome.commands.Command[];
+  } = {}
 ): Promise<{
   getEl: (id: string) => FakeElement;
   sendMessage: ReturnType<typeof vi.fn>;
@@ -1140,8 +1145,12 @@ async function setupPopupHarness(
 
   const localGet = vi.fn().mockResolvedValue({
     [STORAGE_KEYS.SYNC_PREF]: false,
-    [STORAGE_KEYS.PRESETS]: [],
-    [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, language: 'en' },
+    [STORAGE_KEYS.PRESETS]: opts.presets ?? [],
+    [STORAGE_KEYS.SETTINGS]: {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      language: opts.language ?? 'en',
+    },
   });
   const windowsGetCurrent = vi.fn().mockResolvedValue({ id: 7 });
   const sendMessage = vi.fn().mockImplementation(sendMessageImpl);
@@ -1164,6 +1173,9 @@ async function setupPopupHarness(
       sendMessage,
       openOptionsPage: vi.fn(),
     },
+    ...(opts.commands !== undefined
+      ? { commands: { getAll: vi.fn().mockResolvedValue(opts.commands) } }
+      : {}),
   };
   g.window = {
     screen: {
@@ -1322,7 +1334,7 @@ describe('popup toolbar actions and retry banner', () => {
 
     expect(errorSpy).toHaveBeenCalledWith('[FrameSize]', expect.any(Error));
     const toast = getEl('toast');
-    expect(toast.textContent).toBe('Cannot rotate maximized window');
+    expect(toast.textContent).toBe('Operation failed');
     expect(toast.classList.contains('show')).toBe(true);
   });
 
@@ -1370,5 +1382,58 @@ describe('popup toolbar actions and retry banner', () => {
       screen: expectedScreen,
       windowId: 7,
     });
+  });
+
+  it('binds live custom and unbound browser command shortcuts in toolbar tooltips (EN and ZH)', async () => {
+    const enHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'en',
+        commands: [
+          { name: 'center-window', shortcut: 'Ctrl+Shift+C' },
+          { name: 'rotate-window', shortcut: '' },
+          { name: 'undo-resize', shortcut: 'Alt+Z' },
+        ],
+      }
+    );
+
+    expect(enHarness.getEl('btn-center').title).toBe(
+      'Center current window on screen (Ctrl+Shift+C)'
+    );
+    expect(enHarness.getEl('btn-center').getAttribute('aria-label')).toBe(
+      'Center current window on screen (Ctrl+Shift+C)'
+    );
+    expect(enHarness.getEl('btn-rotate').title).toBe('Swap width & height');
+    expect(enHarness.getEl('btn-rotate').getAttribute('aria-label')).toBe('Swap width & height');
+    expect(enHarness.getEl('btn-undo').title).toBe('Restore previous window size (Alt+Z)');
+
+    const zhHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'zh',
+        presets: [
+          {
+            id: 'p-auto',
+            title: 'Responsive',
+            width: 390,
+            height: null,
+            target: 'viewport',
+            icon: 'mobile',
+            alignment: 'center',
+          },
+        ],
+        commands: [
+          { name: 'center-window', shortcut: '' },
+          { name: 'rotate-window', shortcut: 'Ctrl+Shift+R' },
+        ],
+      }
+    );
+
+    expect(zhHarness.getEl('btn-center').title).toBe('将当前窗口居中到屏幕');
+    expect(zhHarness.getEl('btn-rotate').title).toBe('交换宽高（Ctrl+Shift+R）');
+    expect(zhHarness.getEl('btn-undo').title).toBe('恢复上一次窗口尺寸');
+
+    const dimsEl = zhHarness.getEl('preset-list').querySelector('.preset-dims');
+    expect(dimsEl?.textContent).toBe('390 × 自动');
   });
 });

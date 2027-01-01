@@ -11,6 +11,7 @@ import {
 import { isInjectableWebUrl, resolvePageStatus } from '../shared/pageStatus';
 import { initializeStorageDefaults, loadAppData, loadSettings } from '../shared/storage';
 import type {
+  BackgroundErrorCode,
   CurrentDimensions,
   FrameOverhead,
   Preset,
@@ -37,6 +38,16 @@ import {
   undoWindowKey,
 } from './session';
 import { resolveActiveWindowAndTab } from './windowResolver';
+
+export class BackgroundError extends Error {
+  readonly code: BackgroundErrorCode;
+
+  constructor(code: BackgroundErrorCode, message: string) {
+    super(message);
+    this.name = 'BackgroundError';
+    this.code = code;
+  }
+}
 
 interface PreloadedResizeContext {
   win: chrome.windows.Window;
@@ -392,7 +403,7 @@ export async function applyResize(
     ? { win: preloaded.win, tab: preloaded.tab }
     : await resolveActiveWindowAndTab(payload.windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
 
   const [metrics, zoom, sysArea, sessionState, settings] = preloaded
@@ -702,7 +713,7 @@ export async function rotateCurrentWindow(
 ): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
 
   const [metrics, zoom, sysArea, sessionState, settings] = await Promise.all([
@@ -759,7 +770,7 @@ async function centerCurrentWindow(
 ): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
   const [metrics, zoom] = await Promise.all([queryTabMetrics(tab?.id), getTabZoom(tab?.id)]);
   const workArea = await resolveWorkArea(win, hintScreen, metrics?.screen, zoom);
@@ -893,7 +904,7 @@ async function reloadActiveTab(
 async function undoResize(windowId?: number): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
   const snapshot = await popUndoSnapshot(win.id);
   if (!snapshot) {
@@ -926,7 +937,9 @@ async function undoResize(windowId?: number): Promise<CurrentDimensions> {
 
 async function maximizeWindow(windowId?: number): Promise<CurrentDimensions> {
   const { win } = await resolveActiveWindowAndTab(windowId);
-  if (win.id === undefined) throw new Error('No active browser window');
+  if (win.id === undefined) {
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
+  }
   await pushUndoSnapshot(win);
   const nextState: chrome.windows.windowStateEnum =
     win.state === 'maximized' ? 'normal' : 'maximized';
@@ -968,7 +981,7 @@ export async function applyPresetById(
   const { presets, settings } = await loadAppData();
   const preset = presets.find((p) => p.id === presetId);
   if (!preset) {
-    throw new Error(`Preset not found: ${presetId}`);
+    throw new BackgroundError('PRESET_NOT_FOUND', `Preset not found: ${presetId}`);
   }
   return applyPreset(preset, { screen, popOut, windowId, settings });
 }
@@ -1042,7 +1055,8 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
     .then((data) => sendResponse({ ok: true, data }))
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      sendResponse({ ok: false, error: msg });
+      const errorCode = err instanceof BackgroundError ? err.code : undefined;
+      sendResponse(errorCode ? { ok: false, error: msg, errorCode } : { ok: false, error: msg });
     });
   return true;
 });
