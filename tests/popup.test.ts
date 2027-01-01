@@ -283,7 +283,16 @@ describe('popup startup parallelization', () => {
     const pill = getEl('overflow-pill');
     expect(pill.classList.contains('hidden')).toBe(false);
     expect(pill.classList.contains('active')).toBe(false);
-    expect(pill.textContent).toBe('⚠ +48px');
+    expect(pill.children).toHaveLength(2);
+    const [iconChild, textChild] = pill.children as Array<{
+      tagName: string;
+      textContent: string;
+      setAttribute: ReturnType<typeof vi.fn>;
+    }>;
+    expect(iconChild.tagName).toBe('SVG');
+    expect(iconChild.setAttribute).toHaveBeenCalledWith('aria-hidden', 'true');
+    expect(textChild.textContent).toBe('+48px');
+    expect(textChild.textContent).not.toContain('⚠');
     expect(pill.setAttribute).toHaveBeenCalledWith('aria-pressed', 'false');
 
     const clickHandler = listeners.get('overflow-pill')?.get('click');

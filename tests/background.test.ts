@@ -563,6 +563,10 @@ describe('background IPC deduplication and parallelization', () => {
     expect(env.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
       type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT',
     });
+    const queryCallsAfterEnable = env.spies.tabsSendMessage.mock.calls.filter(
+      (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
+    );
+    expect(queryCallsAfterEnable).toHaveLength(0);
     expect(afterEnable.horizontalOverflowPx).toBe(64);
     expect(afterEnable.overflowHighlightActive).toBe(true);
 
@@ -571,6 +575,10 @@ describe('background IPC deduplication and parallelization', () => {
       windowId: 1,
     })) as { horizontalOverflowPx: number; overflowHighlightActive: boolean };
 
+    const queryCallsAfterDisable = env.spies.tabsSendMessage.mock.calls.filter(
+      (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
+    );
+    expect(queryCallsAfterDisable).toHaveLength(0);
     expect(afterDisable.horizontalOverflowPx).toBe(64);
     expect(afterDisable.overflowHighlightActive).toBe(false);
   });

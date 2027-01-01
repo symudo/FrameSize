@@ -83,11 +83,14 @@ async function getActiveWindowAndTab(windowId?: number): Promise<{
   return { win, tab };
 }
 
-async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> {
+async function sendTabMetricsMessage(
+  tabId: number | undefined,
+  type: 'QUERY_PAGE_METRICS' | 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+): Promise<ViewportMetrics | null> {
   if (!tabId) return null;
   try {
     const res = await ext.tabs.sendMessage(tabId, {
-      type: 'QUERY_PAGE_METRICS',
+      type,
     } satisfies RuntimeMessage);
     if (res && typeof res.innerWidth === 'number' && typeof res.innerHeight === 'number') {
       return res as ViewportMetrics;
@@ -96,6 +99,14 @@ async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> 
     // chrome://, edge://, about:, 扩展商店或尚未注入内容脚本的页面会报错，静默降级
   }
   return null;
+}
+
+async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> {
+  return sendTabMetricsMessage(tabId, 'QUERY_PAGE_METRICS');
+}
+
+async function toggleTabOverflowHighlight(tabId?: number): Promise<ViewportMetrics | null> {
+  return sendTabMetricsMessage(tabId, 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT');
 }
 
 async function getTabZoom(tabId?: number): Promise<number> {
@@ -321,19 +332,17 @@ async function notifyTooltip(
   }
 }
 
-export async function getCurrentDimensions(
-  hintScreen?: ScreenWorkArea,
-  autoZoomApplied = false,
-  windowId?: number
-): Promise<CurrentDimensions> {
-  const { win, tab } = await getActiveWindowAndTab(windowId);
-  const [metrics, zoom, sysArea, sessionState] = await Promise.all([
-    queryTabMetrics(tab?.id),
-    getTabZoom(tab?.id),
-    getSystemDisplayWorkArea(win),
-    readSessionState(win.id, tab?.id),
-  ]);
-
+async function finalizeCurrentDimensions(params: {
+  win: chrome.windows.Window;
+  tab: chrome.tabs.Tab | null;
+  metrics: ViewportMetrics | null;
+  zoom: number;
+  sysArea: ScreenWorkArea | null;
+  sessionState: Awaited<ReturnType<typeof readSessionState>>;
+  hintScreen?: ScreenWorkArea;
+  autoZoomApplied: boolean;
+}): Promise<CurrentDimensions> {
+  const { win, tab, metrics, zoom, sysArea, sessionState, hintScreen, autoZoomApplied } = params;
   const resolvedScreen = mergeWorkArea(sysArea, sessionState.screen, hintScreen, metrics?.screen, zoom);
   const sessionUpdates: Record<string, unknown> = {};
   if (resolvedScreen && isValidWorkArea(resolvedScreen) && !areWorkAreasEqual(resolvedScreen, sessionState.screen)) {
@@ -373,6 +382,31 @@ export async function getCurrentDimensions(
     horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
   };
+}
+
+export async function getCurrentDimensions(
+  hintScreen?: ScreenWorkArea,
+  autoZoomApplied = false,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  const { win, tab } = await getActiveWindowAndTab(windowId);
+  const [metrics, zoom, sysArea, sessionState] = await Promise.all([
+    queryTabMetrics(tab?.id),
+    getTabZoom(tab?.id),
+    getSystemDisplayWorkArea(win),
+    readSessionState(win.id, tab?.id),
+  ]);
+
+  return finalizeCurrentDimensions({
+    win,
+    tab,
+    metrics,
+    zoom,
+    sysArea,
+    sessionState,
+    hintScreen,
+    autoZoomApplied,
+  });
 }
 
 export async function applyResize(
@@ -798,16 +832,22 @@ async function toggleOverflowHighlight(
   windowId?: number
 ): Promise<CurrentDimensions> {
   const { win, tab } = await getActiveWindowAndTab(windowId);
-  if (tab?.id !== undefined) {
-    try {
-      await ext.tabs.sendMessage(tab.id, {
-        type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT',
-      } satisfies RuntimeMessage);
-    } catch {
-      // ignore on restricted or non-injected pages
-    }
-  }
-  return getCurrentDimensions(hintScreen, false, win.id);
+  const [metrics, zoom, sysArea, sessionState] = await Promise.all([
+    toggleTabOverflowHighlight(tab?.id),
+    getTabZoom(tab?.id),
+    getSystemDisplayWorkArea(win),
+    readSessionState(win.id, tab?.id),
+  ]);
+  return finalizeCurrentDimensions({
+    win,
+    tab,
+    metrics,
+    zoom,
+    sysArea,
+    sessionState,
+    hintScreen,
+    autoZoomApplied: false,
+  });
 }
 
 function createTabReloadWaiter(

@@ -194,7 +194,13 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const overflowPx = dims.horizontalOverflowPx ?? 0;
   const hasOverflow = pageStatus === 'ready' && overflowPx > 0;
   const isHighlightActive = hasOverflow && Boolean(dims.overflowHighlightActive);
-  overflowPill.textContent = hasOverflow ? `⚠ +${overflowPx}px` : '';
+  if (hasOverflow) {
+    const textEl = document.createElement('span');
+    textEl.textContent = `+${overflowPx}px`;
+    overflowPill.replaceChildren(createUiIcon('warning'), textEl);
+  } else {
+    overflowPill.replaceChildren();
+  }
   overflowPill.classList.toggle('hidden', !hasOverflow);
   overflowPill.classList.toggle('active', isHighlightActive);
   overflowPill.setAttribute('aria-pressed', String(isHighlightActive));

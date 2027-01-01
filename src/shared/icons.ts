@@ -55,7 +55,8 @@ export type UiIconName =
   | 'arrowUp'
   | 'arrowDown'
   | 'edit'
-  | 'trash';
+  | 'trash'
+  | 'warning';
 
 const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
@@ -164,6 +165,19 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       { tag: 'path', attrs: { d: 'M10 11v6' } },
       { tag: 'path', attrs: { d: 'M14 11v6' } },
       { tag: 'path', attrs: { d: 'M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2' } },
+    ],
+  },
+  warning: {
+    strokeWidth: '2',
+    shapes: [
+      {
+        tag: 'path',
+        attrs: {
+          d: 'M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z',
+        },
+      },
+      { tag: 'line', attrs: { x1: '12', y1: '9', x2: '12', y2: '13' } },
+      { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12.01', y2: '17' } },
     ],
   },
 };

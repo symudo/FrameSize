@@ -2,27 +2,19 @@ import { DEFAULT_SETTINGS } from '../shared/defaults';
 import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
+import { createUiIcon } from '../shared/icons';
 import { loadAppData, STORAGE_KEYS } from '../shared/storage';
 import type { Preset, RuntimeMessage, Settings, ViewportMetrics } from '../shared/types';
+import {
+  createOverflowHighlighter,
+  measureHorizontalOverflowPx,
+  TOOLTIP_HOST_ID,
+} from './overflow';
 
 // 仅在顶层窗口运行，避免在 iframe 中重复渲染 Tooltip 或重复响应快捷键
 const winGuard = window as unknown as { __framesizeContentLoaded?: boolean };
 if (window === window.top && !winGuard.__framesizeContentLoaded) {
   winGuard.__framesizeContentLoaded = true;
-  const TOOLTIP_HOST_ID = 'framesize-tooltip-host';
-  const OVERFLOW_STYLE_ID = 'framesize-overflow-highlight-style';
-  const OVERFLOW_ATTR = 'data-framesize-overflow';
-  const SKIP_OVERFLOW_TAGS = new Set([
-    'HTML',
-    'HEAD',
-    'BODY',
-    'SCRIPT',
-    'STYLE',
-    'LINK',
-    'META',
-    'TITLE',
-    'NOSCRIPT',
-  ]);
 
   let settings: Settings = { ...DEFAULT_SETTINGS };
   let presets: Preset[] = [];
@@ -35,105 +27,24 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   let winItemEl: HTMLSpanElement | null = null;
   let winValEl: HTMLSpanElement | null = null;
   let overflowEl: HTMLSpanElement | null = null;
+  let overflowValEl: HTMLSpanElement | null = null;
   let hideTimer: number | null = null;
   let lastInnerW = window.innerWidth;
   let lastInnerH = window.innerHeight;
   let isReady = false;
-  let overflowHighlightActive = false;
-
-  const measureHorizontalOverflowPx = (): number => {
-    const docEl = document.documentElement;
-    if (!docEl) return 0;
-    const delta = Math.max(0, Math.round(docEl.scrollWidth - docEl.clientWidth));
-    return delta <= 1 ? 0 : delta;
-  };
-
-  const clearOverflowMarks = (): void => {
-    document.querySelectorAll(`[${OVERFLOW_ATTR}]`).forEach((el) => {
-      el.removeAttribute(OVERFLOW_ATTR);
-    });
-  };
-
-  const clearOverflowHighlights = (): void => {
-    clearOverflowMarks();
-    document.getElementById(OVERFLOW_STYLE_ID)?.remove();
-    overflowHighlightActive = false;
-  };
-
-  const ensureOverflowHighlightStyle = (): void => {
-    if (document.getElementById(OVERFLOW_STYLE_ID)) return;
-    const style = document.createElement('style');
-    style.id = OVERFLOW_STYLE_ID;
-    style.textContent = `
-      [${OVERFLOW_ATTR}="true"] {
-        outline: 2px solid #ef4444 !important;
-        outline-offset: -2px !important;
-        box-shadow: inset 0 0 0 2px rgba(239, 68, 68, 0.35) !important;
-      }
-    `;
-    (document.head ?? document.documentElement)?.appendChild(style);
-  };
-
-  const applyOverflowHighlights = (): void => {
-    clearOverflowMarks();
-    const overflowPx = measureHorizontalOverflowPx();
-    if (overflowPx <= 0) {
-      clearOverflowHighlights();
-      return;
-    }
-
-    ensureOverflowHighlightStyle();
-    const docEl = document.documentElement;
-    const clientWidth = docEl?.clientWidth ?? window.innerWidth;
-    const scrollLeft = window.scrollX || docEl?.scrollLeft || 0;
-    const root = document.body ?? docEl;
-
-    if (root) {
-      const candidates = root.querySelectorAll('*');
-      for (const el of candidates) {
-        if (
-          el.id === TOOLTIP_HOST_ID ||
-          el.closest?.(`#${TOOLTIP_HOST_ID}`) ||
-          SKIP_OVERFLOW_TAGS.has(el.tagName)
-        ) {
-          continue;
-        }
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0 && rect.height <= 0) continue;
-        const absRight = rect.right + scrollLeft;
-        const absLeft = rect.left + scrollLeft;
-        if (absRight > clientWidth + 1 || absLeft < -1) {
-          el.setAttribute(OVERFLOW_ATTR, 'true');
-        }
-      }
-    }
-
-    overflowHighlightActive = true;
-  };
-
-  const syncOverflowHighlightsOnResize = (): number => {
-    const overflowPx = measureHorizontalOverflowPx();
-    if (overflowHighlightActive) {
-      if (overflowPx <= 0) {
-        clearOverflowHighlights();
-      } else {
-        applyOverflowHighlights();
-      }
-    }
-    return overflowPx;
-  };
+  const overflowHighlighter = createOverflowHighlighter();
 
   const getMetrics = (): ViewportMetrics => {
     const horizontalOverflowPx = measureHorizontalOverflowPx();
-    if (horizontalOverflowPx <= 0 && overflowHighlightActive) {
-      clearOverflowHighlights();
+    if (horizontalOverflowPx <= 0 && overflowHighlighter.isActive()) {
+      overflowHighlighter.clear();
     }
     return {
       innerWidth: window.innerWidth,
       innerHeight: window.innerHeight,
       screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
       horizontalOverflowPx,
-      overflowHighlightActive,
+      overflowHighlightActive: overflowHighlighter.isActive(),
     };
   };
 
@@ -142,10 +53,10 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       return tooltipEl;
     }
 
-    document.getElementById('framesize-tooltip-host')?.remove();
+    document.getElementById(TOOLTIP_HOST_ID)?.remove();
 
     hostEl = document.createElement('div');
-    hostEl.id = 'framesize-tooltip-host';
+    hostEl.id = TOOLTIP_HOST_ID;
     hostEl.style.all = 'initial';
     hostEl.style.position = 'fixed';
     hostEl.style.zIndex = '2147483647';
@@ -154,6 +65,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     const shadow = hostEl.attachShadow({ mode: 'open' });
     const style = document.createElement('style');
     style.textContent = `
+      :host {
+        --fs-warn-bg: rgba(245, 158, 11, 0.15);
+        --fs-warn-fg: #fcd34d;
+        --fs-warn-border: rgba(251, 191, 36, 0.32);
+      }
       .fs-tip {
         position: fixed;
         display: flex;
@@ -222,16 +138,24 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
         background: rgba(255, 255, 255, 0.16);
       }
       .fs-overflow {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         padding: 1px 6px;
         border-radius: 4px;
-        background: rgba(245, 158, 11, 0.24);
-        border: 1px solid rgba(251, 191, 36, 0.45);
-        color: #fde68a;
+        background: var(--fs-warn-bg);
+        border: 1px solid var(--fs-warn-border);
+        color: var(--fs-warn-fg);
         font-size: 10px;
         font-weight: 700;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
         letter-spacing: 0.02em;
         white-space: nowrap;
+      }
+      .fs-overflow svg {
+        width: 11px;
+        height: 11px;
+        flex-shrink: 0;
       }
     `;
 
@@ -264,6 +188,9 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     overflowEl = document.createElement('span');
     overflowEl.className = 'fs-overflow';
     overflowEl.style.display = 'none';
+    const overflowIcon = createUiIcon('warning');
+    overflowValEl = document.createElement('span');
+    overflowEl.append(overflowIcon, overflowValEl);
 
     tooltipEl.append(vpItemEl, sepEl, winItemEl, overflowEl);
 
@@ -300,10 +227,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     if (sepEl) sepEl.style.display = showVp && showWin ? 'block' : 'none';
     if (winItemEl) winItemEl.style.display = showWin ? 'flex' : 'none';
 
-    const overflowPx = syncOverflowHighlightsOnResize();
-    if (overflowEl) {
-      overflowEl.textContent = overflowPx > 0 ? `⚠ +${overflowPx}px` : '';
-      overflowEl.style.display = overflowPx > 0 ? 'inline-block' : 'none';
+    const overflowPx = measureHorizontalOverflowPx();
+    overflowHighlighter.scheduleSync();
+    if (overflowEl && overflowValEl) {
+      overflowValEl.textContent = overflowPx > 0 ? `+${overflowPx}px` : '';
+      overflowEl.style.display = overflowPx > 0 ? 'inline-flex' : 'none';
     }
 
     requestAnimationFrame(() => {
@@ -325,7 +253,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       settings = data.settings;
       presets = data.presets;
     } catch {
-      // ignore if extension context invalidated
+      overflowHighlighter.clear();
     }
   };
 
@@ -350,12 +278,20 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
       if (!settings.tooltipEnabled) {
-        syncOverflowHighlightsOnResize();
+        overflowHighlighter.scheduleSync();
       }
       showTooltip();
     },
     { passive: true }
   );
+
+  window.addEventListener('pagehide', () => {
+    overflowHighlighter.clear();
+  });
+
+  window.addEventListener('beforeunload', () => {
+    overflowHighlighter.clear();
+  });
 
   window.addEventListener('keydown', (ev: KeyboardEvent) => {
     if (!settings.enablePageShortcuts || presets.length === 0) return;
@@ -383,11 +319,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       return false;
     }
     if (message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
-      if (overflowHighlightActive) {
-        clearOverflowHighlights();
-      } else {
-        applyOverflowHighlights();
-      }
+      overflowHighlighter.toggle();
       sendResponse(getMetrics());
       return false;
     }
@@ -395,7 +327,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
       if (!settings.tooltipEnabled) {
-        syncOverflowHighlightsOnResize();
+        overflowHighlighter.scheduleSync();
       }
       showTooltip(message.windowWidth, message.windowHeight);
       sendResponse({ ok: true });
