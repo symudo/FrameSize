@@ -947,6 +947,22 @@ label.setting-title {
     border: 1px solid ButtonBorder;
   }
 
+  .kbd.kbd-disabled,
+  .shortcut-status.is-disabled {
+    border: 1px dashed GrayText;
+    color: GrayText;
+  }
+
+  .kbd.kbd-conflict {
+    border: 2px solid Mark;
+    background: Mark;
+    color: MarkText;
+  }
+
+  .shortcut-status.is-warning {
+    border: 2px solid Highlight;
+  }
+
   .nav-item.active,
   .pos-cell.active,
   .icon-opt.active,

@@ -56,6 +56,7 @@ let selectedIcon: DeviceType = 'desktop';
 let dragSourceId: string | null = null;
 let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let pendingReassignShortcutKey: string | null = null;
+let isRefreshingCommands = false;
 
 const showToast = createToastController('toast', 2400);
 
@@ -493,6 +494,7 @@ function renderPresetTable(): void {
         : getAlignmentLabel(preset.alignment);
     sub.appendChild(align);
 
+    let shortcutDescId: string | null = null;
     if (preset.shortcut) {
       const diag = shortcutDiagnostics.get(preset.id);
       const kbd = document.createElement('span');
@@ -505,8 +507,16 @@ function renderPresetTable(): void {
       kbd.textContent = preset.shortcut;
       const tooltip = formatShortcutDiagnosticTooltip(preset.shortcut, diag, t);
       kbd.title = tooltip;
-      kbd.setAttribute('aria-label', tooltip);
       sub.appendChild(kbd);
+      if (diag && diag.status !== 'active') {
+        shortcutDescId = `options-shortcut-desc-${idx}`;
+        const desc = document.createElement('span');
+        desc.id = shortcutDescId;
+        desc.className = 'sr-only';
+        desc.textContent = tooltip;
+        sub.appendChild(desc);
+        li.setAttribute('aria-describedby', shortcutDescId);
+      }
     }
 
     main.append(title, sub);
@@ -556,6 +566,9 @@ function renderPresetTable(): void {
     editBtn.dataset.action = 'edit';
     editBtn.title = t('edit');
     editBtn.setAttribute('aria-label', `${t('edit')}: ${preset.title}`);
+    if (shortcutDescId) {
+      editBtn.setAttribute('aria-describedby', shortcutDescId);
+    }
     setIconContent(editBtn, createUiIcon('edit'));
     editBtn.addEventListener('click', () => openPresetModal(preset));
 
@@ -578,8 +591,46 @@ function renderPresetTable(): void {
   }
 }
 
-function renderModalShortcutStatus(): void {
+function areBrowserCommandsEqual(
+  a: readonly BrowserCommandShortcut[],
+  b: readonly BrowserCommandShortcut[]
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].name !== b[i].name ||
+      a[i].shortcut !== b[i].shortcut ||
+      a[i].description !== b[i].description
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+async function refreshBrowserCommands(): Promise<void> {
+  if (isRefreshingCommands) return;
+  isRefreshingCommands = true;
+  try {
+    const latest = await loadBrowserCommandShortcuts();
+    if (areBrowserCommandsEqual(browserCommands, latest)) return;
+    browserCommands = latest;
+    renderPresetTable();
+    if (!$<HTMLDivElement>('preset-modal').classList.contains('hidden')) {
+      renderModalShortcutStatus();
+    }
+  } finally {
+    isRefreshingCommands = false;
+  }
+}
+
+function renderModalShortcutStatus(restoreFocusTo: 'save' | 'shortcut' = 'shortcut'): void {
   const statusEl = $<HTMLDivElement>('f-shortcut-status');
+  const hadFocusInStatus = Boolean(
+    document.activeElement &&
+      typeof statusEl.contains === 'function' &&
+      statusEl.contains(document.activeElement)
+  );
   const rawShortcut = $<HTMLInputElement>('f-shortcut').value;
   const evaluation = evaluateDraftShortcut(rawShortcut, presets, {
     editingPresetId,
@@ -587,81 +638,104 @@ function renderModalShortcutStatus(): void {
     commands: browserCommands,
   });
 
-  statusEl.replaceChildren();
-  statusEl.classList.remove('is-warning', 'is-info', 'is-disabled');
+  try {
+    statusEl.replaceChildren();
+    statusEl.classList.remove('is-warning', 'is-info', 'is-disabled');
 
-  if (!evaluation.shortcut || !evaluation.normalizedKey) {
-    pendingReassignShortcutKey = null;
-    statusEl.classList.add('hidden');
-    return;
-  }
+    if (!evaluation.shortcut || !evaluation.normalizedKey) {
+      pendingReassignShortcutKey = null;
+      statusEl.classList.add('hidden');
+      return;
+    }
 
-  if (pendingReassignShortcutKey && pendingReassignShortcutKey !== evaluation.normalizedKey) {
-    pendingReassignShortcutKey = null;
-  }
+    if (pendingReassignShortcutKey && pendingReassignShortcutKey !== evaluation.normalizedKey) {
+      pendingReassignShortcutKey = null;
+    }
 
-  if (evaluation.conflict?.kind === 'browser-command') {
-    pendingReassignShortcutKey = null;
-    const commandLabel = getBrowserCommandDisplayName(evaluation.conflict.command, t);
-    const text = document.createElement('span');
-    text.className = 'shortcut-status-text';
-    text.textContent = t('shortcutModalCommandWarning')
-      .replace('{shortcut}', evaluation.shortcut)
-      .replace('{command}', commandLabel);
-    statusEl.appendChild(text);
-    statusEl.classList.add('is-warning');
-    statusEl.classList.remove('hidden');
-    return;
-  }
-
-  if (evaluation.conflict?.kind === 'duplicate-preset') {
-    const conflictingTitle = evaluation.conflict.conflictingPresetTitle;
-    if (pendingReassignShortcutKey === evaluation.normalizedKey) {
+    if (evaluation.conflict?.kind === 'browser-command') {
+      pendingReassignShortcutKey = null;
+      const commandLabel = getBrowserCommandDisplayName(evaluation.conflict.command, t);
       const text = document.createElement('span');
       text.className = 'shortcut-status-text';
-      text.textContent = t('shortcutModalReassignPending')
+      text.textContent = t('shortcutModalCommandWarning')
         .replace('{shortcut}', evaluation.shortcut)
-        .replace('{title}', conflictingTitle);
+        .replace('{command}', commandLabel);
       statusEl.appendChild(text);
-      statusEl.classList.add('is-info');
+      statusEl.classList.add('is-warning');
       statusEl.classList.remove('hidden');
       return;
     }
 
-    const text = document.createElement('span');
-    text.className = 'shortcut-status-text';
-    text.textContent = t('shortcutModalDuplicateWarning')
-      .replace('{shortcut}', evaluation.shortcut)
-      .replace('{title}', conflictingTitle);
+    if (evaluation.conflict?.kind === 'duplicate-preset') {
+      const conflictingTitle = evaluation.conflict.conflictingPresetTitle;
+      if (pendingReassignShortcutKey === evaluation.normalizedKey) {
+        const text = document.createElement('span');
+        text.className = 'shortcut-status-text';
+        text.textContent = t('shortcutModalReassignPending')
+          .replace('{shortcut}', evaluation.shortcut)
+          .replace('{title}', conflictingTitle);
+        statusEl.appendChild(text);
+        statusEl.classList.add('is-info');
+        statusEl.classList.remove('hidden');
+        return;
+      }
 
-    const reassignBtn = document.createElement('button');
-    reassignBtn.type = 'button';
-    reassignBtn.className = 'shortcut-reassign-btn';
-    reassignBtn.id = 'btn-reassign-shortcut';
-    reassignBtn.textContent = t('shortcutReassignAction');
-    const targetKey = evaluation.normalizedKey;
-    reassignBtn.addEventListener('click', () => {
-      pendingReassignShortcutKey = targetKey;
-      renderModalShortcutStatus();
-    });
+      const text = document.createElement('span');
+      text.className = 'shortcut-status-text';
+      const warningKey: I18nKey =
+        evaluation.duplicatePrecedence === 'active-shadows-other'
+          ? 'shortcutModalDuplicateActiveWarning'
+          : 'shortcutModalDuplicateWarning';
+      text.textContent = t(warningKey)
+        .replace(/\{shortcut\}/g, evaluation.shortcut)
+        .replace(/\{title\}/g, conflictingTitle);
 
-    statusEl.append(text, reassignBtn);
-    statusEl.classList.add('is-warning');
-    statusEl.classList.remove('hidden');
-    return;
+      const reassignBtn = document.createElement('button');
+      reassignBtn.type = 'button';
+      reassignBtn.className = 'shortcut-reassign-btn';
+      reassignBtn.id = 'btn-reassign-shortcut';
+      reassignBtn.textContent = t('shortcutReassignAction');
+      const targetKey = evaluation.normalizedKey;
+      reassignBtn.addEventListener('click', () => {
+        pendingReassignShortcutKey = targetKey;
+        renderModalShortcutStatus('save');
+        const saveBtn = $<HTMLButtonElement>('btn-save-modal');
+        if (document.activeElement !== saveBtn) {
+          saveBtn.focus();
+        }
+      });
+
+      statusEl.append(text, reassignBtn);
+      statusEl.classList.add('is-warning');
+      statusEl.classList.remove('hidden');
+      return;
+    }
+
+    if (evaluation.isPageShortcutsDisabled) {
+      const text = document.createElement('span');
+      text.className = 'shortcut-status-text';
+      text.textContent = t('shortcutModalDisabledHint');
+      statusEl.appendChild(text);
+      statusEl.classList.add('is-disabled');
+      statusEl.classList.remove('hidden');
+      return;
+    }
+
+    statusEl.classList.add('hidden');
+  } finally {
+    if (
+      hadFocusInStatus &&
+      (!document.activeElement ||
+        typeof statusEl.contains !== 'function' ||
+        !statusEl.contains(document.activeElement))
+    ) {
+      if (restoreFocusTo === 'save') {
+        $<HTMLButtonElement>('btn-save-modal').focus();
+      } else {
+        $<HTMLInputElement>('f-shortcut').focus();
+      }
+    }
   }
-
-  if (evaluation.isPageShortcutsDisabled) {
-    const text = document.createElement('span');
-    text.className = 'shortcut-status-text';
-    text.textContent = t('shortcutModalDisabledHint');
-    statusEl.appendChild(text);
-    statusEl.classList.add('is-disabled');
-    statusEl.classList.remove('hidden');
-    return;
-  }
-
-  statusEl.classList.add('hidden');
 }
 
 function openPresetModal(preset?: Preset): void {
@@ -1049,7 +1123,7 @@ function bindEvents(): void {
   });
 }
 
-async function init(): Promise<void> {
+export async function init(): Promise<void> {
   const [data, commands] = await Promise.all([loadAppData(), loadBrowserCommandShortcuts()]);
   presets = data.presets;
   settings = data.settings;
@@ -1068,6 +1142,16 @@ async function init(): Promise<void> {
   };
   syncTabFromHash();
   window.addEventListener('hashchange', syncTabFromHash);
+  window.addEventListener('focus', () => {
+    void refreshBrowserCommands();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      void refreshBrowserCommands();
+    }
+  });
 }
 
-void init();
+if (typeof document !== 'undefined' && document.getElementById('preset-table')) {
+  void init();
+}

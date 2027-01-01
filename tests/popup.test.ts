@@ -297,16 +297,27 @@ describe('popup startup parallelization', () => {
     await init();
 
     const kbds = findElementsByClass(getEl('preset-list'), 'kbd');
+    const applyBtns = findElementsByClass(getEl('preset-list'), 'preset-apply-btn');
+    const srDescs = findElementsByClass(getEl('preset-list'), 'sr-only');
     expect(kbds).toHaveLength(3);
     expect(kbds[0].classList.contains('kbd-conflict')).toBe(false);
     expect(kbds[0].classList.contains('kbd-disabled')).toBe(false);
+    expect(kbds[0].setAttribute).not.toHaveBeenCalledWith('aria-label', expect.anything());
+    expect(applyBtns[0].setAttribute).not.toHaveBeenCalledWith('aria-describedby', expect.anything());
 
     expect(kbds[1].classList.contains('kbd-conflict')).toBe(true);
     expect(kbds[1].title).toContain('Mobile');
-    expect(kbds[1].setAttribute).toHaveBeenCalledWith('aria-label', expect.stringContaining('Mobile'));
+    expect(kbds[1].setAttribute).not.toHaveBeenCalledWith('aria-label', expect.anything());
+    expect(applyBtns[1].setAttribute).toHaveBeenCalledWith('aria-describedby', 'popup-shortcut-desc-1');
 
     expect(kbds[2].classList.contains('kbd-conflict')).toBe(true);
     expect(kbds[2].title).toContain('Rotate window');
+    expect(kbds[2].setAttribute).not.toHaveBeenCalledWith('aria-label', expect.anything());
+    expect(applyBtns[2].setAttribute).toHaveBeenCalledWith('aria-describedby', 'popup-shortcut-desc-2');
+
+    expect(srDescs).toHaveLength(2);
+    expect(srDescs[0].textContent).toContain('Mobile');
+    expect(srDescs[1].textContent).toContain('Rotate window');
   });
 
   it('renders disabled .kbd badges when enablePageShortcuts is false', async () => {
@@ -406,8 +417,14 @@ describe('popup startup parallelization', () => {
     await init();
 
     const kbds = findElementsByClass(getEl('preset-list'), 'kbd');
+    const applyBtns = findElementsByClass(getEl('preset-list'), 'preset-apply-btn');
+    const srDescs = findElementsByClass(getEl('preset-list'), 'sr-only');
     expect(kbds).toHaveLength(1);
     expect(kbds[0].classList.contains('kbd-disabled')).toBe(true);
     expect(kbds[0].title).toContain('In-page shortcuts are off');
+    expect(kbds[0].setAttribute).not.toHaveBeenCalledWith('aria-label', expect.anything());
+    expect(applyBtns[0].setAttribute).toHaveBeenCalledWith('aria-describedby', 'popup-shortcut-desc-0');
+    expect(srDescs).toHaveLength(1);
+    expect(srDescs[0].textContent).toContain('In-page shortcuts are off');
   });
 });

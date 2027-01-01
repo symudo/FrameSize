@@ -133,7 +133,7 @@ describe('shared shortcut diagnostics', () => {
     });
     expect(selfCheck.conflict).toBeUndefined();
 
-    // Recording another preset's shortcut flags duplicate-preset
+    // Recording another preset's shortcut flags duplicate-preset (shadowed when later)
     const dupCheck = evaluateDraftShortcut('Alt+1', presets, {
       editingPresetId: 'p2',
       enablePageShortcuts: true,
@@ -144,6 +144,28 @@ describe('shared shortcut diagnostics', () => {
       conflictingPresetId: 'p1',
       conflictingPresetTitle: 'Mobile',
     });
+    expect(dupCheck.duplicatePrecedence).toBe('shadowed-by-other');
+
+    // Editing an earlier preset that shares a shortcut with a later preset marks it active-shadows-other
+    const activeDupCheck = evaluateDraftShortcut('Alt+2', presets, {
+      editingPresetId: 'p1',
+      enablePageShortcuts: true,
+      commands: DEFAULT_BROWSER_COMMANDS,
+    });
+    expect(activeDupCheck.conflict).toEqual({
+      kind: 'duplicate-preset',
+      conflictingPresetId: 'p2',
+      conflictingPresetTitle: 'Tablet',
+    });
+    expect(activeDupCheck.duplicatePrecedence).toBe('active-shadows-other');
+
+    // Adding a new preset at the end with an existing shortcut is shadowed-by-other
+    const newPresetDupCheck = evaluateDraftShortcut('Alt+1', presets, {
+      editingPresetId: null,
+      enablePageShortcuts: true,
+      commands: DEFAULT_BROWSER_COMMANDS,
+    });
+    expect(newPresetDupCheck.duplicatePrecedence).toBe('shadowed-by-other');
 
     // Recording a browser command flags browser-command
     const cmdCheck = evaluateDraftShortcut('Alt+Shift+C', presets, {

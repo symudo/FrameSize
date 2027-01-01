@@ -30,10 +30,13 @@ export interface PresetShortcutDiagnostic {
   conflict?: ShortcutConflict;
 }
 
+export type DuplicateShortcutPrecedence = 'active-shadows-other' | 'shadowed-by-other';
+
 export interface DraftShortcutEvaluation {
   shortcut?: string;
   normalizedKey?: string;
   conflict?: ShortcutConflict;
+  duplicatePrecedence?: DuplicateShortcutPrecedence;
   isPageShortcutsDisabled: boolean;
 }
 
@@ -201,10 +204,18 @@ export function evaluateDraftShortcut(
     };
   }
 
-  const otherPreset = presets.find(
+  const editingIndex = options.editingPresetId
+    ? presets.findIndex((p) => p.id === options.editingPresetId)
+    : -1;
+  const otherIndex = presets.findIndex(
     (p) => p.id !== options.editingPresetId && getShortcutKey(p.shortcut) === key
   );
-  if (otherPreset) {
+  if (otherIndex >= 0) {
+    const otherPreset = presets[otherIndex];
+    const duplicatePrecedence: DuplicateShortcutPrecedence =
+      editingIndex >= 0 && editingIndex < otherIndex
+        ? 'active-shadows-other'
+        : 'shadowed-by-other';
     return {
       shortcut: normalized,
       normalizedKey: key,
@@ -213,6 +224,7 @@ export function evaluateDraftShortcut(
         conflictingPresetId: otherPreset.id,
         conflictingPresetTitle: otherPreset.title,
       },
+      duplicatePrecedence,
       isPageShortcutsDisabled: !options.enablePageShortcuts,
     };
   }

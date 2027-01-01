@@ -280,7 +280,8 @@ function renderPresets(): void {
     commands: browserCommands,
   });
 
-  for (const preset of presets) {
+  for (let idx = 0; idx < presets.length; idx++) {
+    const preset = presets[idx];
     const li = document.createElement('li');
     li.className = 'preset-item';
     if (isPresetMatchingCurrent(preset)) {
@@ -310,6 +311,7 @@ function renderPresets(): void {
     dimsEl.textContent = formatPresetDimensions(preset.width, preset.height);
     right.appendChild(dimsEl);
 
+    let shortcutDescEl: HTMLSpanElement | null = null;
     if (preset.shortcut) {
       const diag = shortcutDiagnostics.get(preset.id);
       const kbd = document.createElement('span');
@@ -322,7 +324,14 @@ function renderPresets(): void {
       kbd.textContent = preset.shortcut;
       const tooltip = formatShortcutDiagnosticTooltip(preset.shortcut, diag, t);
       kbd.title = tooltip;
-      kbd.setAttribute('aria-label', tooltip);
+      if (diag && diag.status !== 'active') {
+        const descId = `popup-shortcut-desc-${idx}`;
+        shortcutDescEl = document.createElement('span');
+        shortcutDescEl.id = descId;
+        shortcutDescEl.className = 'sr-only';
+        shortcutDescEl.textContent = tooltip;
+        applyBtn.setAttribute('aria-describedby', descId);
+      }
       right.appendChild(kbd);
     }
 
@@ -347,7 +356,11 @@ function renderPresets(): void {
       void applyPreset(preset.id, true);
     });
 
-    li.append(applyBtn, popBtn);
+    if (shortcutDescEl) {
+      li.append(applyBtn, shortcutDescEl, popBtn);
+    } else {
+      li.append(applyBtn, popBtn);
+    }
     list.appendChild(li);
 
     if (focusedPresetId === preset.id) {
