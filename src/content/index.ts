@@ -416,6 +416,7 @@ if (
   });
 
   window.addEventListener('keydown', (ev: KeyboardEvent) => {
+    if (!ev.isTrusted) return;
     if (!settings.enablePageShortcuts || presets.length === 0) return;
     if (isEditableTarget(ev.target)) return;
 
