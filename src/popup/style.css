@@ -340,7 +340,52 @@ html, body {
   display: none !important;
 }
 
-/* Breakpoints Strip */
+/* Breakpoints Toggle & Strip */
+.bp-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.bp-toggle-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.bp-toggle-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-fg);
+  color: var(--accent-fg);
+}
+
+.bp-toggle-btn:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+
+.bp-anchor-label {
+  min-width: 34px;
+  padding: 0 2px;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-fg);
+}
+
 .breakpoints-strip {
   display: flex;
   flex-direction: column;
@@ -849,6 +894,7 @@ html, body {
 .icon-btn:focus-visible,
 .zoom-pill:focus-visible,
 .banner-action-btn:focus-visible,
+.bp-toggle-btn:focus-visible,
 .bp-chip:focus-visible,
 .bp-edge-btn:focus-visible,
 .preset-apply-btn:focus-visible,
@@ -886,6 +932,7 @@ html, body {
 
 @media (forced-colors: active) {
   .metrics-card,
+  .bp-toggle-btn,
   .breakpoints-strip,
   .bp-chip,
   .bp-edge-btn,
@@ -904,6 +951,7 @@ html, body {
   }
 
   .preset-item.active,
+  .bp-toggle-btn.active,
   .bp-chip.active,
   .seg-btn.active {
     border-color: Highlight;
@@ -912,6 +960,7 @@ html, body {
   .icon-btn:focus-visible,
   .zoom-pill:focus-visible,
   .banner-action-btn:focus-visible,
+  .bp-toggle-btn:focus-visible,
   .bp-chip:focus-visible,
   .bp-edge-btn:focus-visible,
   .preset-apply-btn:focus-visible,

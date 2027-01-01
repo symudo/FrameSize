@@ -45,24 +45,25 @@
 
       <div class="restricted-banner hidden" id="restricted-banner"></div>
 
-      <section class="breakpoints-strip hidden" id="breakpoints-strip" aria-labelledby="lbl-breakpoints">
-        <div class="bp-strip-head">
-          <div class="bp-strip-title-row">
-            <h2 class="section-title" id="lbl-breakpoints">Breakpoints</h2>
-            <span class="bp-skipped hidden" id="bp-skipped"></span>
-          </div>
-          <div class="bp-edge-controls">
-            <button type="button" class="bp-edge-btn" id="btn-bp-minus">-1px</button>
-            <button type="button" class="bp-edge-btn" id="btn-bp-plus">+1px</button>
-          </div>
-        </div>
-        <div class="bp-chips" id="bp-chips" role="group" aria-labelledby="lbl-breakpoints"></div>
-      </section>
-
       <section class="presets-section">
         <div class="section-head">
           <h2 class="section-title" id="lbl-presets">Presets</h2>
+          <button type="button" class="bp-toggle-btn hidden" id="btn-bp-toggle" aria-expanded="false" aria-controls="breakpoints-strip"></button>
         </div>
+        <section class="breakpoints-strip hidden" id="breakpoints-strip" aria-labelledby="lbl-breakpoints">
+          <div class="bp-strip-head">
+            <div class="bp-strip-title-row">
+              <h2 class="section-title" id="lbl-breakpoints">Breakpoints</h2>
+              <span class="bp-skipped hidden" id="bp-skipped"></span>
+            </div>
+            <div class="bp-edge-controls">
+              <button type="button" class="bp-edge-btn" id="btn-bp-minus">-1px</button>
+              <span class="bp-anchor-label" id="bp-anchor"></span>
+              <button type="button" class="bp-edge-btn" id="btn-bp-plus">+1px</button>
+            </div>
+          </div>
+          <div class="bp-chips" id="bp-chips" role="group" aria-labelledby="lbl-breakpoints"></div>
+        </section>
         <ul class="preset-list" id="preset-list"></ul>
       </section>
 

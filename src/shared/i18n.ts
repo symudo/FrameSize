@@ -36,8 +36,11 @@ const ZH_MESSAGES = {
   screenLogicalLabel: '屏幕可用',
   screenScaleLabel: '缩放',
   breakpointsHeading: '页面断点',
+  bpToggleTitle: '展开或收起页面 CSS 断点',
+  bpNoneDetected: '当前页面未检测到 CSS 宽度断点',
   bpChipTitle: '调整视口宽度至 {width}px',
   bpEdgeMinusTitle: '调整至 {width}px (-1px 边界)',
+  bpEdgeMinLimitTitle: '已达最小宽度 200px，无法继续 -1px',
   bpEdgePlusTitle: '调整至 {width}px (+1px 边界)',
   bpSkippedCrossOrigin: '跳过 {count} 个跨域样式表',
 
@@ -178,8 +181,11 @@ const EN_MESSAGES: Record<I18nKey, string> = {
   screenLogicalLabel: 'Usable',
   screenScaleLabel: 'Scale',
   breakpointsHeading: 'Breakpoints',
+  bpToggleTitle: 'Show or hide detected page CSS breakpoints',
+  bpNoneDetected: 'No CSS width breakpoints detected on this page',
   bpChipTitle: 'Resize viewport width to {width}px',
   bpEdgeMinusTitle: 'Resize to {width}px (-1px edge)',
+  bpEdgeMinLimitTitle: 'At 200px minimum width — cannot step -1px',
   bpEdgePlusTitle: 'Resize to {width}px (+1px edge)',
   bpSkippedCrossOrigin: '{count} cross-origin skipped',
 

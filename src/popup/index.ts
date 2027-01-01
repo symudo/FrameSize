@@ -15,6 +15,7 @@ import {
 import { loadAppData, savePresets } from '../shared/storage';
 import type {
   CurrentDimensions,
+  PageBreakpoints,
   Preset,
   ResizeTarget,
   RuntimeMessage,
@@ -24,6 +25,9 @@ import type {
 let presets: Preset[] = [];
 let settings!: Settings;
 let currentDims: CurrentDimensions | null = null;
+let detectedBreakpoints: PageBreakpoints | null = null;
+let isBreakpointsExpanded = false;
+let isLoadingBreakpoints = false;
 let selectedBreakpointWidth: number | null = null;
 let customTarget: ResizeTarget = 'viewport';
 let popupWindowId: number | undefined;
@@ -175,6 +179,13 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   const pageStatus =
     dims.pageStatus ?? (dims.isRestrictedPage ? 'restricted' : 'ready');
 
+  if (pageStatus !== 'ready') {
+    detectedBreakpoints = null;
+    isBreakpointsExpanded = false;
+  } else if (dims.breakpoints !== undefined) {
+    detectedBreakpoints = dims.breakpoints;
+  }
+
   vpEl.textContent =
     dims.viewportWidth && dims.viewportHeight
       ? `${dims.viewportWidth} × ${dims.viewportHeight}`
@@ -187,7 +198,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
       ? getBreakpointBadge(
           dims.viewportWidth,
           settings.breakpointPreset,
-          dims.breakpoints?.widths
+          detectedBreakpoints?.widths
         )
       : null;
   bpPill.textContent = bp ?? '';
@@ -245,20 +256,58 @@ function renderBreakpointsStrip(
   dims: CurrentDimensions,
   pageStatus: CurrentDimensions['pageStatus']
 ): void {
+  const toggleBtn = $<HTMLButtonElement>('btn-bp-toggle');
   const strip = $<HTMLElement>('breakpoints-strip');
   const chipsEl = $<HTMLDivElement>('bp-chips');
   const skippedEl = $<HTMLSpanElement>('bp-skipped');
+  const anchorEl = $<HTMLSpanElement>('bp-anchor');
   const minusBtn = $<HTMLButtonElement>('btn-bp-minus');
   const plusBtn = $<HTMLButtonElement>('btn-bp-plus');
 
-  const widths = dims.breakpoints?.widths ?? [];
-  const skipped = dims.breakpoints?.skippedCrossOriginSheets ?? 0;
+  const widths = detectedBreakpoints?.widths ?? [];
+  const skipped = detectedBreakpoints?.skippedCrossOriginSheets ?? 0;
 
-  if (pageStatus !== 'ready' || settings.breakpointPreset === 'off' || widths.length === 0) {
+  if (pageStatus !== 'ready' || settings.breakpointPreset === 'off') {
+    isBreakpointsExpanded = false;
     selectedBreakpointWidth = null;
+    toggleBtn.classList.add('hidden');
+    toggleBtn.classList.remove('active');
+    toggleBtn.setAttribute('aria-expanded', 'false');
     chipsEl.replaceChildren();
     skippedEl.textContent = '';
     skippedEl.classList.add('hidden');
+    anchorEl.textContent = '';
+    anchorEl.classList.add('hidden');
+    strip.classList.add('hidden');
+    return;
+  }
+
+  if (detectedBreakpoints !== null && widths.length === 0) {
+    isBreakpointsExpanded = false;
+    selectedBreakpointWidth = null;
+    toggleBtn.classList.add('hidden');
+    toggleBtn.classList.remove('active');
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    chipsEl.replaceChildren();
+    skippedEl.textContent = '';
+    skippedEl.classList.add('hidden');
+    anchorEl.textContent = '';
+    anchorEl.classList.add('hidden');
+    strip.classList.add('hidden');
+    return;
+  }
+
+  toggleBtn.textContent =
+    detectedBreakpoints !== null
+      ? `${t('breakpointsHeading')} (${widths.length})`
+      : t('breakpointsHeading');
+  toggleBtn.classList.remove('hidden');
+  toggleBtn.classList.toggle('active', isBreakpointsExpanded);
+  toggleBtn.setAttribute('aria-expanded', String(isBreakpointsExpanded));
+  toggleBtn.disabled = isLoadingBreakpoints;
+  setAccessibleButtonLabel(toggleBtn, t('bpToggleTitle'));
+
+  if (!isBreakpointsExpanded || widths.length === 0) {
     strip.classList.add('hidden');
     return;
   }
@@ -283,19 +332,26 @@ function renderBreakpointsStrip(
   }
 
   if (anchorWidth !== null) {
-    const minusTarget = Math.max(1, anchorWidth - 1);
+    const minusTarget = anchorWidth - 1;
+    const canStepMinus = minusTarget >= MIN_WINDOW_SIZE;
     const plusTarget = anchorWidth + 1;
-    minusBtn.disabled = false;
+    anchorEl.textContent = `${anchorWidth}px`;
+    anchorEl.classList.remove('hidden');
+    minusBtn.disabled = !canStepMinus;
     plusBtn.disabled = false;
     setAccessibleButtonLabel(
       minusBtn,
-      t('bpEdgeMinusTitle').replace('{width}', String(minusTarget))
+      canStepMinus
+        ? t('bpEdgeMinusTitle').replace('{width}', String(minusTarget))
+        : t('bpEdgeMinLimitTitle')
     );
     setAccessibleButtonLabel(
       plusBtn,
       t('bpEdgePlusTitle').replace('{width}', String(plusTarget))
     );
   } else {
+    anchorEl.textContent = '';
+    anchorEl.classList.add('hidden');
     minusBtn.disabled = true;
     plusBtn.disabled = true;
   }
@@ -321,6 +377,53 @@ function renderBreakpointsStrip(
   strip.classList.remove('hidden');
 }
 
+async function toggleBreakpointsPanel(): Promise<void> {
+  if (!currentDims || currentDims.pageStatus !== 'ready') return;
+
+  if (isBreakpointsExpanded) {
+    isBreakpointsExpanded = false;
+    renderBreakpointsStrip(currentDims, currentDims.pageStatus);
+    return;
+  }
+
+  if (detectedBreakpoints !== null) {
+    if (detectedBreakpoints.widths.length === 0) {
+      showToast(t('bpNoneDetected'));
+      return;
+    }
+    isBreakpointsExpanded = true;
+    renderBreakpointsStrip(currentDims, currentDims.pageStatus);
+    return;
+  }
+
+  if (isLoadingBreakpoints) return;
+  isLoadingBreakpoints = true;
+  renderBreakpointsStrip(currentDims, currentDims.pageStatus);
+
+  try {
+    const windowId = await getPopupWindowId();
+    const dims = await sendBg<CurrentDimensions>({
+      type: 'GET_CURRENT_DIMENSIONS',
+      screen: getWindowScreenWorkArea(1920, 1080),
+      windowId,
+      includeBreakpoints: true,
+    });
+    isLoadingBreakpoints = false;
+    const widths = dims.breakpoints?.widths ?? [];
+    isBreakpointsExpanded = dims.pageStatus === 'ready' && widths.length > 0;
+    updateMetricsUI(dims);
+    if (dims.pageStatus === 'ready' && widths.length === 0) {
+      showToast(t('bpNoneDetected'));
+    }
+  } catch (err) {
+    isLoadingBreakpoints = false;
+    if (currentDims) {
+      renderBreakpointsStrip(currentDims, currentDims.pageStatus);
+    }
+    showErrorToast(err);
+  }
+}
+
 async function applyBreakpointWidth(width: number): Promise<void> {
   try {
     const windowId = await getPopupWindowId();
@@ -330,7 +433,7 @@ async function applyBreakpointWidth(width: number): Promise<void> {
         width,
         height: null,
         target: 'viewport',
-        alignment: 'keep',
+        alignment: 'center',
         screen: getWindowScreenWorkArea(1920, 1080),
         windowId,
       },
@@ -649,16 +752,22 @@ function bindEvents(): void {
     void ext.runtime.openOptionsPage();
   });
 
+  $<HTMLButtonElement>('btn-bp-toggle').addEventListener('click', () => {
+    void toggleBreakpointsPanel();
+  });
+
   const handleEdgeJump = (delta: -1 | 1) => {
-    const widths = currentDims?.breakpoints?.widths ?? [];
+    const widths = detectedBreakpoints?.widths ?? [];
     const anchor = resolveEdgeAnchorBreakpoint(
       currentDims?.viewportWidth ?? null,
       widths,
       selectedBreakpointWidth
     );
     if (anchor === null) return;
+    const targetWidth = anchor + delta;
+    if (targetWidth < MIN_WINDOW_SIZE) return;
     selectedBreakpointWidth = anchor;
-    void applyBreakpointWidth(Math.max(1, anchor + delta));
+    void applyBreakpointWidth(targetWidth);
   };
 
   $<HTMLButtonElement>('btn-bp-minus').addEventListener('click', () => {

@@ -83,11 +83,15 @@ async function getActiveWindowAndTab(windowId?: number): Promise<{
   return { win, tab };
 }
 
-async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> {
+async function queryTabMetrics(
+  tabId?: number,
+  includeBreakpoints?: boolean
+): Promise<ViewportMetrics | null> {
   if (!tabId) return null;
   try {
     const res = await ext.tabs.sendMessage(tabId, {
       type: 'QUERY_PAGE_METRICS',
+      ...(includeBreakpoints !== undefined ? { includeBreakpoints } : {}),
     } satisfies RuntimeMessage);
     if (res && typeof res.innerWidth === 'number' && typeof res.innerHeight === 'number') {
       return res as ViewportMetrics;
@@ -324,11 +328,12 @@ async function notifyTooltip(
 export async function getCurrentDimensions(
   hintScreen?: ScreenWorkArea,
   autoZoomApplied = false,
-  windowId?: number
+  windowId?: number,
+  includeBreakpoints?: boolean
 ): Promise<CurrentDimensions> {
   const { win, tab } = await getActiveWindowAndTab(windowId);
   const [metrics, zoom, sysArea, sessionState] = await Promise.all([
-    queryTabMetrics(tab?.id),
+    queryTabMetrics(tab?.id, includeBreakpoints),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
     readSessionState(win.id, tab?.id),
@@ -395,7 +400,7 @@ export async function applyResize(
         options?.settings ?? (await loadSettings()),
       ]
     : await Promise.all([
-        queryTabMetrics(tab?.id),
+        queryTabMetrics(tab?.id, false),
         getTabZoom(tab?.id),
         getSystemDisplayWorkArea(win),
         readSessionState(win.id, tab?.id),
@@ -443,7 +448,7 @@ export async function applyResize(
     if (created?.id !== undefined) {
       if (payload.target === 'viewport') {
         await sleep(100);
-        const afterMetrics = await queryTabMetrics(tab.id);
+        const afterMetrics = await queryTabMetrics(tab.id, false);
         if (afterMetrics) {
           const createdWin = await ext.windows.get(created.id);
           const realOverhead = computeFrameOverhead(
@@ -594,7 +599,7 @@ export async function applyResize(
   let afterMetricsForFallback: ViewportMetrics | null = null;
   if (payload.target === 'viewport' && metrics && tab?.id !== undefined) {
     await sleep(70);
-    const afterMetrics = await queryTabMetrics(tab.id);
+    const afterMetrics = await queryTabMetrics(tab.id, false);
     afterMetricsForFallback = afterMetrics;
     latestMetrics = afterMetrics;
     if (afterMetrics) {
@@ -640,7 +645,8 @@ export async function applyResize(
 
   if (metrics && tab?.id !== undefined) {
     if (payload.target === 'window' || didRefine || sizeChangedDuringVerify) {
-      latestMetrics = (await queryTabMetrics(tab.id)) ?? afterMetricsForFallback ?? latestMetrics;
+      latestMetrics =
+        (await queryTabMetrics(tab.id, false)) ?? afterMetricsForFallback ?? latestMetrics;
     }
     if (
       latestMetrics &&
@@ -682,7 +688,7 @@ export async function applyResize(
     canUndo,
     pageStatus: finalPageStatus,
     isRestrictedPage: finalPageStatus === 'restricted',
-    breakpoints: latestMetrics?.breakpoints ?? metrics?.breakpoints,
+    breakpoints: latestMetrics?.breakpoints,
   };
 }
 
@@ -696,7 +702,7 @@ export async function rotateCurrentWindow(
   }
 
   const [metrics, zoom, sysArea, sessionState, settings] = await Promise.all([
-    queryTabMetrics(tab?.id),
+    queryTabMetrics(tab?.id, false),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
     readSessionState(win.id, tab?.id),
@@ -751,7 +757,10 @@ async function centerCurrentWindow(
   if (win.id === undefined) {
     throw new Error('No active browser window');
   }
-  const [metrics, zoom] = await Promise.all([queryTabMetrics(tab?.id), getTabZoom(tab?.id)]);
+  const [metrics, zoom] = await Promise.all([
+    queryTabMetrics(tab?.id, false),
+    getTabZoom(tab?.id),
+  ]);
   const workArea = await resolveWorkArea(win, hintScreen, metrics?.screen, zoom);
 
   await pushUndoSnapshot(win, tab?.id, zoom);
@@ -847,7 +856,7 @@ async function reloadActiveTab(
 
     // content_scripts 使用 document_idle，页面 complete 后短暂轮询等待内容脚本就绪
     for (let i = 0; i < 6; i++) {
-      const metrics = await queryTabMetrics(tab.id);
+      const metrics = await queryTabMetrics(tab.id, false);
       if (metrics) break;
       if (i < 5) {
         await sleep(150);
@@ -946,7 +955,12 @@ export async function handleMessage(
 ): Promise<unknown> {
   switch (message.type) {
     case 'GET_CURRENT_DIMENSIONS':
-      return getCurrentDimensions(message.screen, false, message.windowId ?? senderWindowId);
+      return getCurrentDimensions(
+        message.screen,
+        false,
+        message.windowId ?? senderWindowId,
+        message.includeBreakpoints
+      );
     case 'APPLY_RESIZE':
       return applyResize({
         ...message.payload,

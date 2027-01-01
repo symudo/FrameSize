@@ -480,5 +480,40 @@ describe('background IPC deduplication and parallelization', () => {
       (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
     );
     expect(metricCalls).toHaveLength(1);
+    expect(metricCalls[0][1]).toEqual({ type: 'QUERY_PAGE_METRICS', includeBreakpoints: false });
+  });
+
+  it('does not fall back to stale pre-resize breakpoints if post-resize metrics query fails', async () => {
+    const env = createMockChromeEnv();
+    let queryCall = 0;
+    env.spies.tabsSendMessage.mockImplementation(async (_tid: number, msg: { type: string }) => {
+      if (msg.type === 'QUERY_PAGE_METRICS') {
+        queryCall += 1;
+        if (queryCall === 1) {
+          return {
+            innerWidth: 1280,
+            innerHeight: 720,
+            screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, systemDpr: 1 },
+            breakpoints: { widths: [600, 900], skippedCrossOriginSheets: 0 },
+          } satisfies ViewportMetrics;
+        }
+        throw new Error('Content script unavailable after navigation');
+      }
+      return { ok: true };
+    });
+
+    vi.resetModules();
+    const { applyResize } = await import('../src/background/index');
+
+    const dims = await applyResize({
+      width: 800,
+      height: 600,
+      target: 'viewport',
+      alignment: 'center',
+      windowId: 1,
+    });
+
+    expect(dims.viewportWidth).toBeNull();
+    expect(dims.breakpoints).toBeUndefined();
   });
 });

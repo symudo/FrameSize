@@ -18,6 +18,18 @@ export interface StyleSheetLike {
   readonly cssRules?: ArrayLike<StyleRuleLike> | null;
 }
 
+export const INITIAL_MEDIA_FONT_SIZE = 16;
+export const DEFAULT_MAX_STYLESHEETS = 100;
+export const DEFAULT_MAX_RULES = 10000;
+export const DEFAULT_MAX_DEPTH = 16;
+
+export interface CollectBreakpointsOptions {
+  initialFontSize?: number;
+  maxSheets?: number;
+  maxRules?: number;
+  maxDepth?: number;
+}
+
 const CLASSIC_WIDTH_RE =
   /(?<![a-zA-Z0-9-])(?:min-|max-)?width\s*:\s*(-?\d*\.?\d+)\s*(px|em|rem)\b/gi;
 
@@ -27,13 +39,38 @@ const RANGE_WIDTH_RIGHT_RE =
 const RANGE_WIDTH_LEFT_RE =
   /(-?\d*\.?\d+)\s*(px|em|rem)\s*(?:<=|>=|<|>|=)\s*width(?![a-zA-Z0-9-])/gi;
 
-function toPixelInt(rawValue: string, rawUnit: string, rootFontSize: number): number | null {
+const MEDIA_TYPE_PREFIX_RE = /^\s*(?:only\s+)?([a-z-]+)(?=\s|$)/i;
+
+function isScreenMediaQuery(query: string): boolean {
+  const trimmed = query.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('(')) return true;
+
+  const match = MEDIA_TYPE_PREFIX_RE.exec(trimmed);
+  if (!match) return true;
+
+  const keyword = match[1].toLowerCase();
+  if (keyword === 'not') {
+    return true;
+  }
+  return keyword === 'all' || keyword === 'screen';
+}
+
+function hasAnyScreenMedia(mediaText: string): boolean {
+  const queries = mediaText.split(',');
+  return queries.some((q) => isScreenMediaQuery(q));
+}
+
+function toPixelInt(rawValue: string, rawUnit: string, initialFontSize: number): number | null {
   const num = Number(rawValue);
   if (!Number.isFinite(num) || num <= 0) return null;
 
   const unit = rawUnit.toLowerCase();
-  const safeRoot = Number.isFinite(rootFontSize) && rootFontSize > 0 ? rootFontSize : 16;
-  const px = unit === 'px' ? num : num * safeRoot;
+  const safeBase =
+    Number.isFinite(initialFontSize) && initialFontSize > 0
+      ? initialFontSize
+      : INITIAL_MEDIA_FONT_SIZE;
+  const px = unit === 'px' ? num : num * safeBase;
   const rounded = Math.round(px);
   return Number.isFinite(rounded) && rounded > 0 ? rounded : null;
 }
@@ -42,20 +79,30 @@ function toPixelInt(rawValue: string, rawUnit: string, rootFontSize: number): nu
  * Extract unique positive integer CSS pixel width thresholds from a media query string.
  * Supports `min-width`, `max-width`, `width`, and Media Queries Level 4 range expressions
  * (e.g. `width >= 768px`, `40em <= width <= 80em`) in `px`, `em`, and `rem`.
+ *
+ * Per the CSS Media Queries specification, `em` and `rem` are evaluated against the browser's
+ * initial font size (16px by default), NOT `html { font-size }`. Non-screen media queries
+ * such as `print` or `speech` are ignored.
  */
-export function parseMediaQueryWidths(mediaText: string, rootFontSize = 16): number[] {
+export function parseMediaQueryWidths(
+  mediaText: string,
+  initialFontSize = INITIAL_MEDIA_FONT_SIZE
+): number[] {
   if (!mediaText || typeof mediaText !== 'string') return [];
 
   const widths = new Set<number>();
   const patterns = [CLASSIC_WIDTH_RE, RANGE_WIDTH_RIGHT_RE, RANGE_WIDTH_LEFT_RE];
 
-  for (const pattern of patterns) {
-    pattern.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = pattern.exec(mediaText)) !== null) {
-      const px = toPixelInt(match[1], match[2], rootFontSize);
-      if (px !== null) {
-        widths.add(px);
+  for (const query of mediaText.split(',')) {
+    if (!isScreenMediaQuery(query)) continue;
+    for (const pattern of patterns) {
+      pattern.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = pattern.exec(query)) !== null) {
+        const px = toPixelInt(match[1], match[2], initialFontSize);
+        if (px !== null) {
+          widths.add(px);
+        }
       }
     }
   }
@@ -70,72 +117,105 @@ function isSecurityError(err: unknown): boolean {
 
 function collectWidthsFromMediaText(
   mediaText: string | undefined,
-  rootFontSize: number,
+  initialFontSize: number,
   target: Set<number>
 ): void {
   if (!mediaText) return;
-  for (const w of parseMediaQueryWidths(mediaText, rootFontSize)) {
+  for (const w of parseMediaQueryWidths(mediaText, initialFontSize)) {
     target.add(w);
   }
 }
 
 /**
- * Synchronously scan `document.styleSheets` (or a mock array-like list) for CSS width breakpoints.
- * Recursively traverses `CSSMediaRule`, `CSSImportRule`, `CSSLayerBlockRule`, `CSSSupportsRule`,
- * and any other grouping rules exposing `cssRules`, while catching cross-origin `SecurityError`
- * per stylesheet without failing readable sheets.
+ * Synchronously scan `document.styleSheets` (or a mock array-like list) for CSS viewport width
+ * breakpoints with bounded traversal limits. Recursively traverses `CSSMediaRule`,
+ * `CSSImportRule`, `CSSLayerBlockRule`, `CSSSupportsRule`, and other grouping rules exposing
+ * `cssRules`, while ignoring `@container`/`@supports` conditions and non-screen media types
+ * (`print`, `speech`, etc.), and catching cross-origin `SecurityError` per stylesheet.
  */
 export function collectBreakpointsFromStyleSheets(
   styleSheets: ArrayLike<StyleSheetLike> | null | undefined,
-  rootFontSize = 16
+  optionsOrFontSize: number | CollectBreakpointsOptions = INITIAL_MEDIA_FONT_SIZE
 ): PageBreakpoints {
   if (!styleSheets || styleSheets.length === 0) {
     return { widths: [], skippedCrossOriginSheets: 0 };
   }
 
+  const opts: CollectBreakpointsOptions =
+    typeof optionsOrFontSize === 'number'
+      ? { initialFontSize: optionsOrFontSize }
+      : optionsOrFontSize;
+  const initialFontSize = opts.initialFontSize ?? INITIAL_MEDIA_FONT_SIZE;
+  const maxSheets = opts.maxSheets ?? DEFAULT_MAX_STYLESHEETS;
+  const maxRules = opts.maxRules ?? DEFAULT_MAX_RULES;
+  const maxDepth = opts.maxDepth ?? DEFAULT_MAX_DEPTH;
+
   const widths = new Set<number>();
   const visitedSheets = new Set<StyleSheetLike>();
   let skippedCrossOriginSheets = 0;
+  let visitedRules = 0;
 
-  const visitRules = (rules: ArrayLike<StyleRuleLike> | null | undefined): void => {
-    if (!rules) return;
+  const visitRules = (rules: ArrayLike<StyleRuleLike> | null | undefined, depth: number): void => {
+    if (!rules || depth > maxDepth || visitedRules >= maxRules) return;
     for (let i = 0; i < rules.length; i++) {
+      if (visitedRules >= maxRules) return;
+      visitedRules += 1;
+
       const rule = rules[i];
       if (!rule) continue;
 
-      if (rule.media?.mediaText) {
-        collectWidthsFromMediaText(rule.media.mediaText, rootFontSize, widths);
-      } else if (typeof rule.conditionText === 'string' && /width/i.test(rule.conditionText)) {
-        collectWidthsFromMediaText(rule.conditionText, rootFontSize, widths);
+      let mediaText: string | undefined;
+      try {
+        mediaText = rule.media?.mediaText;
+      } catch {
+        mediaText = undefined;
+      }
+
+      if (mediaText) {
+        if (!hasAnyScreenMedia(mediaText)) {
+          continue;
+        }
+        collectWidthsFromMediaText(mediaText, initialFontSize, widths);
       }
 
       if (rule.styleSheet) {
-        visitSheet(rule.styleSheet);
+        visitSheet(rule.styleSheet, depth + 1);
       }
 
       let nestedRules: ArrayLike<StyleRuleLike> | null | undefined;
       try {
         nestedRules = rule.cssRules;
-      } catch (err) {
-        if (isSecurityError(err)) {
-          skippedCrossOriginSheets += 1;
-        }
+      } catch {
+        // Accessing rule.cssRules is not a cross-origin stylesheet failure; skip safely
         continue;
       }
 
       if (nestedRules && nestedRules.length > 0) {
-        visitRules(nestedRules);
+        visitRules(nestedRules, depth + 1);
       }
     }
   };
 
-  const visitSheet = (sheet: StyleSheetLike | null | undefined): void => {
-    if (!sheet || visitedSheets.has(sheet) || sheet.disabled) return;
+  const visitSheet = (sheet: StyleSheetLike | null | undefined, depth: number): void => {
+    if (
+      !sheet ||
+      visitedSheets.has(sheet) ||
+      visitedSheets.size >= maxSheets ||
+      visitedRules >= maxRules ||
+      depth > maxDepth ||
+      sheet.disabled
+    ) {
+      return;
+    }
     visitedSheets.add(sheet);
 
     try {
-      if (sheet.media?.mediaText) {
-        collectWidthsFromMediaText(sheet.media.mediaText, rootFontSize, widths);
+      const sheetMediaText = sheet.media?.mediaText;
+      if (sheetMediaText) {
+        if (!hasAnyScreenMedia(sheetMediaText)) {
+          return;
+        }
+        collectWidthsFromMediaText(sheetMediaText, initialFontSize, widths);
       }
     } catch {
       // Ignore unreadable mediaText
@@ -151,11 +231,12 @@ export function collectBreakpointsFromStyleSheets(
       return;
     }
 
-    visitRules(rules);
+    visitRules(rules, depth);
   };
 
   for (let i = 0; i < styleSheets.length; i++) {
-    visitSheet(styleSheets[i]);
+    if (visitedSheets.size >= maxSheets || visitedRules >= maxRules) break;
+    visitSheet(styleSheets[i], 0);
   }
 
   return {

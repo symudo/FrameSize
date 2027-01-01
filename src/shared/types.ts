@@ -127,7 +127,12 @@ export interface ExportBundle {
 }
 
 export type RuntimeMessage =
-  | { type: 'GET_CURRENT_DIMENSIONS'; screen?: ScreenWorkArea; windowId?: number }
+  | {
+      type: 'GET_CURRENT_DIMENSIONS';
+      screen?: ScreenWorkArea;
+      windowId?: number;
+      includeBreakpoints?: boolean;
+    }
   | { type: 'APPLY_RESIZE'; payload: ResizePayload }
   | {
       type: 'APPLY_PRESET';
@@ -142,5 +147,5 @@ export type RuntimeMessage =
   | { type: 'RELOAD_ACTIVE_TAB'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'UNDO_RESIZE'; windowId?: number }
   | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
-  | { type: 'QUERY_PAGE_METRICS' }
+  | { type: 'QUERY_PAGE_METRICS'; includeBreakpoints?: boolean }
   | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number };

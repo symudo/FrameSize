@@ -32,9 +32,56 @@ describe('parseMediaQueryWidths', () => {
       )
     ).toEqual([600, 900]);
   });
+  it('ignores non-screen media types such as print and speech while keeping screen queries in lists', () => {
+    expect(parseMediaQueryWidths('print and (min-width: 500px)')).toEqual([]);
+    expect(parseMediaQueryWidths('only print and (min-width: 600px)')).toEqual([]);
+    expect(parseMediaQueryWidths('speech and (min-width: 400px)')).toEqual([]);
+    expect(
+      parseMediaQueryWidths('print and (min-width: 500px), screen and (min-width: 768px)')
+    ).toEqual([768]);
+    expect(parseMediaQueryWidths('not print and (min-width: 640px)')).toEqual([640]);
+  });
 });
 
 describe('collectBreakpointsFromStyleSheets', () => {
+  it('ignores @container, @supports width conditions, and @media print sheets/rules', () => {
+    const printSheet: StyleSheetLike = {
+      media: { mediaText: 'print' },
+      cssRules: [{ media: { mediaText: '(min-width: 550px)' } }],
+    };
+
+    const mainSheet: StyleSheetLike = {
+      cssRules: [
+        {
+          // @container (min-width: 400px) — exposes conditionText, no media
+          conditionText: '(min-width: 400px)',
+          cssRules: [],
+        },
+        {
+          // @supports (width: 100px) — exposes conditionText, no media
+          conditionText: '(width: 100px)',
+          cssRules: [
+            {
+              // Nested @media inside @supports SHOULD still be collected
+              media: { mediaText: '(min-width: 48rem)' }, // 768px at browser initial 16px
+              cssRules: [],
+            },
+          ],
+        },
+        {
+          // @media print { @media (min-width: 500px) {} } — non-screen, skip completely
+          media: { mediaText: 'print and (min-width: 500px)' },
+          cssRules: [{ media: { mediaText: '(min-width: 520px)' } }],
+        },
+      ],
+    };
+
+    expect(collectBreakpointsFromStyleSheets([printSheet, mainSheet])).toEqual({
+      widths: [768],
+      skippedCrossOriginSheets: 0,
+    });
+  });
+
   it('traverses CSSMediaRule, CSSImportRule, CSSLayerBlockRule, and CSSSupportsRule recursively', () => {
     const importedSheet: StyleSheetLike = {
       cssRules: [
@@ -137,6 +184,38 @@ describe('collectBreakpointsFromStyleSheets', () => {
     expect(result).toEqual({
       widths: [600, 900],
       skippedCrossOriginSheets: 2,
+    });
+  });
+
+  it('does not count rule.cssRules exceptions as skipped cross-origin stylesheets and enforces scan bounds', () => {
+    const makeSecurityError = () => {
+      const err = new Error('Cannot access rule.cssRules');
+      err.name = 'SecurityError';
+      return err;
+    };
+
+    const sheetWithThrowingRule: StyleSheetLike = {
+      cssRules: [
+        {
+          media: { mediaText: '(min-width: 640px)' },
+          get cssRules(): never {
+            throw makeSecurityError();
+          },
+        },
+        { media: { mediaText: '(min-width: 768px)' } },
+        { media: { mediaText: '(min-width: 1024px)' } },
+      ],
+    };
+
+    expect(collectBreakpointsFromStyleSheets([sheetWithThrowingRule])).toEqual({
+      widths: [640, 768, 1024],
+      skippedCrossOriginSheets: 0,
+    });
+
+    // Enforces maxRules bound
+    expect(collectBreakpointsFromStyleSheets([sheetWithThrowingRule], { maxRules: 2 })).toEqual({
+      widths: [640, 768],
+      skippedCrossOriginSheets: 0,
     });
   });
 });

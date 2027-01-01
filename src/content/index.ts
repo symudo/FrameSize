@@ -31,27 +31,41 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   let lastInnerH = window.innerHeight;
   let isReady = false;
   let cachedBreakpoints: PageBreakpoints | null = null;
-
-  const getRootFontSize = (): number => {
-    try {
-      const fs = parseFloat(window.getComputedStyle(document.documentElement).fontSize);
-      return Number.isFinite(fs) && fs > 0 ? fs : 16;
-    } catch {
-      return 16;
-    }
-  };
+  let cachedBreakpointsAt = 0;
+  let cachedStyleSheetCount = -1;
+  const BREAKPOINTS_CACHE_TTL_MS = 1000;
 
   const scanPageBreakpoints = (): PageBreakpoints => {
-    cachedBreakpoints = collectBreakpointsFromStyleSheets(document.styleSheets, getRootFontSize());
+    cachedBreakpoints = collectBreakpointsFromStyleSheets(document.styleSheets);
+    cachedBreakpointsAt = Date.now();
+    cachedStyleSheetCount = document.styleSheets?.length ?? 0;
     return cachedBreakpoints;
   };
 
-  const getMetrics = (): ViewportMetrics => ({
-    innerWidth: window.innerWidth,
-    innerHeight: window.innerHeight,
-    screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
-    breakpoints: scanPageBreakpoints(),
-  });
+  const getBreakpointsForTooltip = (): PageBreakpoints => {
+    const sheetCount = document.styleSheets?.length ?? 0;
+    const now = Date.now();
+    if (
+      !cachedBreakpoints ||
+      sheetCount !== cachedStyleSheetCount ||
+      now - cachedBreakpointsAt >= BREAKPOINTS_CACHE_TTL_MS
+    ) {
+      return scanPageBreakpoints();
+    }
+    return cachedBreakpoints;
+  };
+
+  const getMetrics = (includeBreakpoints?: boolean): ViewportMetrics => {
+    const shouldScan =
+      includeBreakpoints === true ||
+      (includeBreakpoints !== false && settings.breakpointPreset === 'auto');
+    return {
+      innerWidth: window.innerWidth,
+      innerHeight: window.innerHeight,
+      screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
+      ...(shouldScan ? { breakpoints: scanPageBreakpoints() } : {}),
+    };
+  };
 
   const ensureTooltipDom = (): HTMLDivElement => {
     if (tooltipEl && hostEl && document.documentElement.contains(hostEl)) {
@@ -187,7 +201,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     if (bpEl) {
       const detectedWidths =
         settings.breakpointPreset === 'auto'
-          ? (cachedBreakpoints ?? scanPageBreakpoints()).widths
+          ? getBreakpointsForTooltip().widths
           : undefined;
       const bp = getBreakpointBadge(vpW, settings.breakpointPreset, detectedWidths);
       bpEl.textContent = bp ?? '';
@@ -222,6 +236,11 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
       const data = await loadAppData();
       settings = data.settings;
       presets = data.presets;
+      if (settings.breakpointPreset !== 'auto') {
+        cachedBreakpoints = null;
+        cachedBreakpointsAt = 0;
+        cachedStyleSheetCount = -1;
+      }
     } catch {
       // ignore if extension context invalidated
     }
@@ -274,7 +293,7 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
   ext.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (!message || typeof message !== 'object') return false;
     if (message.type === 'QUERY_PAGE_METRICS') {
-      sendResponse(getMetrics());
+      sendResponse(getMetrics(message.includeBreakpoints));
       return false;
     }
     if (message.type === 'SHOW_TOOLTIP_HINT') {
