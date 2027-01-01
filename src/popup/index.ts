@@ -21,6 +21,7 @@ import type {
   Preset,
   ResizeTarget,
   RuntimeMessage,
+  ScreenWorkArea,
   Settings,
 } from '../shared/types';
 
@@ -34,6 +35,10 @@ let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cm
 let t: (key: I18nKey) => string = createTranslator('auto');
 
 const showToast = createToastController('toast', 1800);
+
+function getPopupScreenWorkArea(): ScreenWorkArea {
+  return getWindowScreenWorkArea(1920, 1080);
+}
 
 async function getPopupWindowId(): Promise<number | undefined> {
   if (typeof popupWindowId === 'number' && popupWindowId >= 0) {
@@ -133,7 +138,7 @@ async function reloadCurrentTab(): Promise<void> {
     const windowId = await getPopupWindowId();
     const dims = await sendBg<CurrentDimensions>({
       type: 'RELOAD_ACTIVE_TAB',
-      screen: getWindowScreenWorkArea(1920, 1080),
+      screen: getPopupScreenWorkArea(),
       windowId,
     });
     isReloadingTab = false;
@@ -150,23 +155,31 @@ async function reloadCurrentTab(): Promise<void> {
   }
 }
 
+async function fetchCurrentDimensions(): Promise<CurrentDimensions> {
+  const windowId = await getPopupWindowId();
+  return sendBg<CurrentDimensions>({
+    type: 'GET_CURRENT_DIMENSIONS',
+    screen: getPopupScreenWorkArea(),
+    windowId,
+  });
+}
+
+function renderLoadDimensionsErrorBanner(): void {
+  renderStatusBanner('error', t('loadDimensionsError'), {
+    label: t('retryLoad'),
+    onClick: () => {
+      void loadCurrentDimensions();
+    },
+  });
+}
+
 async function loadCurrentDimensions(): Promise<void> {
   try {
-    const windowId = await getPopupWindowId();
-    const dims = await sendBg<CurrentDimensions>({
-      type: 'GET_CURRENT_DIMENSIONS',
-      screen: getWindowScreenWorkArea(1920, 1080),
-      windowId,
-    });
+    const dims = await fetchCurrentDimensions();
     updateMetricsUI(dims);
   } catch (err) {
     console.error('[FrameSize]', err);
-    renderStatusBanner('error', t('loadDimensionsError'), {
-      label: t('retryLoad'),
-      onClick: () => {
-        void loadCurrentDimensions();
-      },
-    });
+    renderLoadDimensionsErrorBanner();
   }
 }
 
@@ -199,7 +212,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   zoomPill.classList.toggle('hidden', zoomPct === 100 || pageStatus === 'restricted');
 
   const screenMeta = $<HTMLDivElement>('screen-meta');
-  const scr = dims.screen ?? getWindowScreenWorkArea(1920, 1080);
+  const scr = dims.screen ?? getPopupScreenWorkArea();
   if (scr && scr.availWidth > 0 && scr.availHeight > 0) {
     const scalePct = Math.round((scr.systemDpr ?? window.devicePixelRatio ?? 1) * 100);
     const leftSpan = document.createElement('span');
@@ -388,7 +401,7 @@ async function applyPreset(presetId: string, popOut: boolean): Promise<void> {
     const dims = await sendBg<CurrentDimensions>({
       type: 'APPLY_PRESET',
       presetId,
-      screen: getWindowScreenWorkArea(1920, 1080),
+      screen: getPopupScreenWorkArea(),
       popOut,
       windowId,
     });
@@ -486,71 +499,49 @@ function bindStepKeys(input: HTMLInputElement): void {
   });
 }
 
+type ToolbarActionType =
+  | 'CENTER_WINDOW'
+  | 'RESET_ZOOM'
+  | 'ROTATE_WINDOW'
+  | 'UNDO_RESIZE'
+  | 'MAXIMIZE_WINDOW';
+
+async function runToolbarAction(type: ToolbarActionType, toastKey?: I18nKey): Promise<void> {
+  try {
+    const windowId = await getPopupWindowId();
+    const message: RuntimeMessage =
+      type === 'UNDO_RESIZE' || type === 'MAXIMIZE_WINDOW'
+        ? { type, windowId }
+        : { type, screen: getPopupScreenWorkArea(), windowId };
+    const dims = await sendBg<CurrentDimensions>(message);
+    updateMetricsUI(dims);
+    if (toastKey) {
+      showToast(t(toastKey));
+    }
+  } catch (err) {
+    showErrorToast(err);
+  }
+}
+
 function bindEvents(): void {
   $<HTMLButtonElement>('btn-center').addEventListener('click', async () => {
-    try {
-      const windowId = await getPopupWindowId();
-      const dims = await sendBg<CurrentDimensions>({
-        type: 'CENTER_WINDOW',
-        screen: getWindowScreenWorkArea(1920, 1080),
-        windowId,
-      });
-      updateMetricsUI(dims);
-      showToast(t('centeredToast'));
-    } catch (err) {
-      showErrorToast(err);
-    }
+    await runToolbarAction('CENTER_WINDOW', 'centeredToast');
   });
 
   $<HTMLButtonElement>('zoom-pill').addEventListener('click', async () => {
-    try {
-      const windowId = await getPopupWindowId();
-      const dims = await sendBg<CurrentDimensions>({
-        type: 'RESET_ZOOM',
-        screen: getWindowScreenWorkArea(1920, 1080),
-        windowId,
-      });
-      updateMetricsUI(dims);
-      showToast(t('zoomResetToast'));
-    } catch (err) {
-      showErrorToast(err);
-    }
+    await runToolbarAction('RESET_ZOOM', 'zoomResetToast');
   });
 
   $<HTMLButtonElement>('btn-rotate').addEventListener('click', async () => {
-    try {
-      const windowId = await getPopupWindowId();
-      const dims = await sendBg<CurrentDimensions>({
-        type: 'ROTATE_WINDOW',
-        screen: getWindowScreenWorkArea(1920, 1080),
-        windowId,
-      });
-      updateMetricsUI(dims);
-      showToast(t('rotatedToast'));
-    } catch (err) {
-      showErrorToast(err);
-    }
+    await runToolbarAction('ROTATE_WINDOW', 'rotatedToast');
   });
 
   $<HTMLButtonElement>('btn-undo').addEventListener('click', async () => {
-    try {
-      const windowId = await getPopupWindowId();
-      const dims = await sendBg<CurrentDimensions>({ type: 'UNDO_RESIZE', windowId });
-      updateMetricsUI(dims);
-      showToast(t('undoneToast'));
-    } catch (err) {
-      showErrorToast(err);
-    }
+    await runToolbarAction('UNDO_RESIZE', 'undoneToast');
   });
 
   $<HTMLButtonElement>('btn-maximize').addEventListener('click', async () => {
-    try {
-      const windowId = await getPopupWindowId();
-      const dims = await sendBg<CurrentDimensions>({ type: 'MAXIMIZE_WINDOW', windowId });
-      updateMetricsUI(dims);
-    } catch (err) {
-      showErrorToast(err);
-    }
+    await runToolbarAction('MAXIMIZE_WINDOW');
   });
 
   $<HTMLButtonElement>('btn-capture').addEventListener('click', async () => {
@@ -629,7 +620,7 @@ function bindEvents(): void {
           height: parsed.height,
           target: customTarget,
           alignment: 'center',
-          screen: getWindowScreenWorkArea(1920, 1080),
+          screen: getPopupScreenWorkArea(),
           windowId,
         },
       });
@@ -656,15 +647,7 @@ function bindEvents(): void {
 export async function init(): Promise<void> {
   const appDataPromise = loadAppData();
   const commandsPromise = loadBrowserCommandShortcuts();
-  const dimsPromise = getPopupWindowId()
-    .then((windowId) =>
-      sendBg<CurrentDimensions>({
-        type: 'GET_CURRENT_DIMENSIONS',
-        screen: getWindowScreenWorkArea(1920, 1080),
-        windowId,
-      })
-    )
-    .catch(() => null);
+  const dimsPromise = fetchCurrentDimensions().catch(() => null);
 
   const [data, commands] = await Promise.all([appDataPromise, commandsPromise]);
   presets = data.presets;
@@ -681,12 +664,7 @@ export async function init(): Promise<void> {
   if (dims) {
     updateMetricsUI(dims);
   } else {
-    renderStatusBanner('error', t('loadDimensionsError'), {
-      label: t('retryLoad'),
-      onClick: () => {
-        void loadCurrentDimensions();
-      },
-    });
+    renderLoadDimensionsErrorBanner();
   }
 }
 

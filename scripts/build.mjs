@@ -7,22 +7,11 @@ const DIST_CHROMIUM = path.join(ROOT, 'dist', 'chromium');
 const DIST_FIREFOX = path.join(ROOT, 'dist', 'firefox');
 const isWatch = process.argv.includes('--watch');
 
-function copyDir(src, dest) {
-  if (!fs.existsSync(src)) return;
-  fs.mkdirSync(dest, { recursive: true });
-  for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-    if (entry.isDirectory()) {
-      copyDir(srcPath, destPath);
-    } else {
-      fs.copyFileSync(srcPath, destPath);
-    }
-  }
-}
-
 function copyStaticAssets(targetDir) {
-  copyDir(path.join(ROOT, 'public'), targetDir);
+  const publicDir = path.join(ROOT, 'public');
+  if (fs.existsSync(publicDir)) {
+    fs.cpSync(publicDir, targetDir, { recursive: true });
+  }
 
   for (const page of ['popup', 'options']) {
     const pageOut = path.join(targetDir, page);
