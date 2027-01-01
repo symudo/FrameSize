@@ -427,8 +427,8 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const initialPresets = makePresets(2);
     const initialSettings: Settings = { ...DEFAULT_SETTINGS, syncEnabled: true, enablePageShortcuts: true };
 
-    let resolveInitialLocal!: (v: Record<string, unknown>) => void;
-    let resolveInitialSync!: (v: Record<string, unknown>) => void;
+    let resolvePendingLocal!: (v: Record<string, unknown>) => void;
+    let resolvePendingSync!: (v: Record<string, unknown>) => void;
 
     const mock = createMockChromeStorage({
       initialLocal: {
@@ -442,25 +442,35 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       },
     });
 
-    // Delay only the first loadAppData() call (initial page hydration)
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    vi.resetModules();
+    await import('../src/content/index');
+
+    // Allow initial hydration to complete first
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Delay the next refreshState() call (triggered by invalid newValue fallback)
     mock.localArea.get.mockImplementationOnce(
       () =>
         new Promise<Record<string, unknown>>((resolve) => {
-          resolveInitialLocal = resolve;
+          resolvePendingLocal = resolve;
         })
     );
     mock.syncArea.get.mockImplementationOnce(
       () =>
         new Promise<Record<string, unknown>>((resolve) => {
-          resolveInitialSync = resolve;
+          resolvePendingSync = resolve;
         })
     );
 
-    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
-    vi.resetModules();
-    await import('../src/content/index');
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.PRESETS]: { oldValue: initialPresets, newValue: undefined },
+      },
+      'sync'
+    );
 
-    // Before initial refreshState() resolves, a newer delta updates preset_2's shortcut to Alt+Shift+2
+    // Before that refreshState() resolves, a newer delta updates preset_2's shortcut to Alt+Shift+2
     const newerPresets: Preset[] = [
       { ...initialPresets[0], shortcut: undefined },
       { ...initialPresets[1], shortcut: 'Alt+Shift+2' },
@@ -472,13 +482,13 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       'sync'
     );
 
-    // Now the stale initial refreshState() resolves with the old presets (where preset_2 had no shortcut)
-    resolveInitialLocal({
+    // Now the stale refreshState() resolves with the old presets (where preset_2 had no shortcut)
+    resolvePendingLocal({
       [STORAGE_KEYS.SYNC_PREF]: true,
       [STORAGE_KEYS.PRESETS]: initialPresets,
       [STORAGE_KEYS.SETTINGS]: initialSettings,
     });
-    resolveInitialSync({
+    resolvePendingSync({
       [STORAGE_KEYS.PRESETS]: initialPresets,
       [STORAGE_KEYS.SETTINGS]: initialSettings,
     });
@@ -504,6 +514,243 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       expect.objectContaining({
         type: 'APPLY_PRESET',
         presetId: 'preset_2',
+      })
+    );
+  });
+
+  it('does not consume stale sync deltas or discard local state before initial hydration completes', async () => {
+    const localPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'local_preset', shortcut: 'Alt+Shift+1' },
+    ];
+    const staleCloudPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'stale_cloud_preset', shortcut: 'Alt+Shift+9' },
+    ];
+    const localSettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      enablePageShortcuts: true,
+    };
+
+    let resolveInitialLocal!: (v: Record<string, unknown>) => void;
+    let resolveInitialSync!: (v: Record<string, unknown>) => void;
+
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: localPresets,
+        [STORAGE_KEYS.SETTINGS]: localSettings,
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: staleCloudPresets,
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true },
+      },
+    });
+
+    // Delay the initial loadAppData() call so memory still holds placeholder syncEnabled: true
+    mock.localArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialLocal = resolve;
+        })
+    );
+    mock.syncArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialSync = resolve;
+        })
+    );
+
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    vi.resetModules();
+    await import('../src/content/index');
+
+    // While initial hydration is still in flight, a stale sync event arrives
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.PRESETS]: { oldValue: [], newValue: staleCloudPresets },
+      },
+      'sync'
+    );
+
+    // Resolve the delayed initial snapshot as well
+    resolveInitialLocal({
+      [STORAGE_KEYS.SYNC_PREF]: false,
+      [STORAGE_KEYS.PRESETS]: localPresets,
+      [STORAGE_KEYS.SETTINGS]: localSettings,
+    });
+    resolveInitialSync({
+      [STORAGE_KEYS.PRESETS]: staleCloudPresets,
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true },
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Stale cloud shortcut must NOT have been applied
+    const stalePreventDefault = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit9',
+      key: '9',
+      target: null,
+      preventDefault: stalePreventDefault,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(stalePreventDefault).not.toHaveBeenCalled();
+
+    // Real local preset shortcut MUST be active (not permanently discarded)
+    const localPreventDefault = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit1',
+      key: '1',
+      target: null,
+      preventDefault: localPreventDefault,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(localPreventDefault).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'local_preset',
+      })
+    );
+  });
+
+  it('does not ignore SYNC_PREF false->true transition during initial hydration', async () => {
+    const localPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'local_preset', shortcut: 'Alt+Shift+1' },
+    ];
+    const syncedPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'synced_preset', shortcut: 'Alt+Shift+2' },
+    ];
+    const localOnlySettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      enablePageShortcuts: true,
+    };
+    const syncedSettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: true,
+      enablePageShortcuts: true,
+    };
+
+    let resolveInitialLocal!: (v: Record<string, unknown>) => void;
+    let resolveInitialSync!: (v: Record<string, unknown>) => void;
+
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: localPresets,
+        [STORAGE_KEYS.SETTINGS]: localOnlySettings,
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: syncedPresets,
+        [STORAGE_KEYS.SETTINGS]: syncedSettings,
+      },
+    });
+
+    // Delay the initial loadAppData() call (which captured old syncEnabled: false)
+    mock.localArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialLocal = resolve;
+        })
+    );
+    mock.syncArea.get.mockImplementationOnce(
+      () =>
+        new Promise<Record<string, unknown>>((resolve) => {
+          resolveInitialSync = resolve;
+        })
+    );
+
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    vi.resetModules();
+    await import('../src/content/index');
+
+    // While initial refreshState() is in flight, another tab flips SYNC_PREF from false -> true
+    mock.localStore[STORAGE_KEYS.SYNC_PREF] = true;
+    mock.localStore[STORAGE_KEYS.SETTINGS] = syncedSettings;
+    mock.localStore[STORAGE_KEYS.PRESETS] = syncedPresets;
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.SYNC_PREF]: { oldValue: false, newValue: true },
+      },
+      'local'
+    );
+
+    // Wait for the re-triggered refreshState() to resolve first
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Now the stale initial snapshot (with syncEnabled: false) resolves late
+    resolveInitialLocal({
+      [STORAGE_KEYS.SYNC_PREF]: false,
+      [STORAGE_KEYS.PRESETS]: localPresets,
+      [STORAGE_KEYS.SETTINGS]: localOnlySettings,
+    });
+    resolveInitialSync({
+      [STORAGE_KEYS.PRESETS]: syncedPresets,
+      [STORAGE_KEYS.SETTINGS]: syncedSettings,
+    });
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Page must have converged to synced state (not stuck on syncEnabled: false)
+    const preventDefault = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit2',
+      key: '2',
+      target: null,
+      preventDefault,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'synced_preset',
+      })
+    );
+
+    // Subsequent sync delta must be consumed directly with 0 extra storage.get calls
+    mock.localArea.get.mockClear();
+    mock.syncArea.get.mockClear();
+    mock.emitChanges(
+      {
+        [STORAGE_KEYS.PRESETS]: {
+          oldValue: syncedPresets,
+          newValue: [{ ...syncedPresets[0], id: 'synced_preset_v2', shortcut: 'Alt+Shift+3' }],
+        },
+      },
+      'sync'
+    );
+    expect(mock.localArea.get).not.toHaveBeenCalled();
+    expect(mock.syncArea.get).not.toHaveBeenCalled();
+
+    const preventDefaultV2 = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit3',
+      key: '3',
+      target: null,
+      preventDefault: preventDefaultV2,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+    expect(preventDefaultV2).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'synced_preset_v2',
       })
     );
   });

@@ -16,6 +16,7 @@ export interface ContentStorageState {
   setPresets: (next: Preset[]) => void;
   refreshState: () => Promise<void> | void;
   hasSyncStorage: () => boolean;
+  isHydrated?: () => boolean;
 }
 
 function isPlainObject(val: unknown): val is Record<string, unknown> {
@@ -24,9 +25,21 @@ function isPlainObject(val: unknown): val is Record<string, unknown> {
 
 export function createContentStorageChangeHandler(state: ContentStorageState) {
   return (changes: Record<string, chrome.storage.StorageChange>, areaName: string): void => {
-    const currentSettings = state.getSettings();
     const settingsChange = changes[STORAGE_KEYS.SETTINGS];
     const presetsChange = changes[STORAGE_KEYS.PRESETS];
+
+    if (state.isHydrated && !state.isHydrated()) {
+      const isRelevantChange =
+        (areaName === 'local' &&
+          Boolean(changes[STORAGE_KEYS.SYNC_PREF] || settingsChange || presetsChange)) ||
+        (areaName === 'sync' && Boolean(settingsChange || presetsChange));
+      if (isRelevantChange) {
+        void state.refreshState();
+      }
+      return;
+    }
+
+    const currentSettings = state.getSettings();
 
     if (areaName === 'local' && changes[STORAGE_KEYS.SYNC_PREF]) {
       const rawSyncPref = changes[STORAGE_KEYS.SYNC_PREF].newValue;
@@ -89,6 +102,7 @@ if (
   let presets: Preset[] = [];
   let settingsVersion = 0;
   let presetsVersion = 0;
+  let hasHydrated = false;
   let hostEl: HTMLDivElement | null = null;
   let tooltipEl: HTMLDivElement | null = null;
   let vpItemEl: HTMLSpanElement | null = null;
@@ -296,6 +310,7 @@ if (
       const data = await loadAppData();
       if (targetSettingsVersion === settingsVersion) {
         settings = data.settings;
+        hasHydrated = true;
       }
       if (targetPresetsVersion === presetsVersion) {
         presets = data.presets;
@@ -385,6 +400,7 @@ if (
         },
         refreshState,
         hasSyncStorage: () => Boolean(ext.storage?.sync),
+        isHydrated: () => hasHydrated,
       })
     );
   }
