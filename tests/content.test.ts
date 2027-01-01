@@ -26,6 +26,13 @@ interface FakeComputedStyle {
   position?: string;
   overflow?: string;
   overflowX?: string;
+  direction?: string;
+  transform?: string;
+  filter?: string;
+  backdropFilter?: string;
+  perspective?: string;
+  contain?: string;
+  willChange?: string;
 }
 
 interface FakeNodeOptions {
@@ -131,6 +138,7 @@ function createFakeEnv(params: {
   clientWidth?: number;
   scrollWidth?: number;
   scrollX?: number;
+  direction?: 'ltr' | 'rtl';
   bodyChildren?: FakeNode[];
 }) {
   const head = new FakeNode({ tagName: 'HEAD' });
@@ -139,6 +147,7 @@ function createFakeEnv(params: {
     clientWidth: params.clientWidth ?? 1000,
     scrollWidth: params.scrollWidth ?? 1200,
     scrollLeft: params.scrollX ?? 0,
+    computedStyle: { direction: params.direction ?? 'ltr' } as FakeComputedStyle,
     appendChild: (node: FakeNode) => head.appendChild(node),
   };
 
@@ -170,6 +179,13 @@ function createFakeEnv(params: {
         position: s.position ?? 'static',
         overflow: s.overflow ?? 'visible',
         overflowX: s.overflowX ?? s.overflow ?? 'visible',
+        direction: s.direction ?? 'ltr',
+        transform: s.transform ?? 'none',
+        filter: s.filter ?? 'none',
+        backdropFilter: s.backdropFilter ?? 'none',
+        perspective: s.perspective ?? 'none',
+        contain: s.contain ?? 'none',
+        willChange: s.willChange ?? 'auto',
       } as CSSStyleDeclaration;
     },
     setTimeout(cb: () => void): number {
@@ -456,6 +472,125 @@ describe('content overflow detection & highlighting', () => {
     highlighter.scheduleSync();
     expect(highlighter.isActive()).toBe(false);
     expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBeNull();
+  });
+
+  it('ignores left off-screen elements in LTR pages (skip-link, collapsed drawer, sr-only) and checks left side in RTL pages', () => {
+    const skipLink = new FakeNode({
+      rect: { left: -9999, right: -9899, width: 100, height: 24 },
+      style: { position: 'absolute' },
+    });
+    const collapsedDrawer = new FakeNode({
+      rect: { left: -300, right: 0, width: 300, height: 600 },
+      style: { position: 'fixed', transform: 'translateX(-100%)' },
+    });
+    const srOnly = new FakeNode({
+      rect: { left: -10000, right: -9999, width: 1, height: 1 },
+      style: { position: 'absolute' },
+    });
+    const rightOverflowEl = new FakeNode({
+      rect: { left: 0, right: 1200, width: 1200, height: 40 },
+    });
+
+    const ltrEnv = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      direction: 'ltr',
+      bodyChildren: [skipLink, collapsedDrawer, srOnly, rightOverflowEl],
+    });
+    const ltrHighlighter = createOverflowHighlighter({ doc: ltrEnv.doc, win: ltrEnv.win });
+    ltrHighlighter.apply();
+
+    expect(skipLink.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(collapsedDrawer.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(srOnly.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(rightOverflowEl.getAttribute(OVERFLOW_ATTR)).toBe('true');
+
+    // In RTL pages, left-side overflow causes the scrollbar while right off-screen elements do not
+    const rtlLeftOverflow = new FakeNode({
+      rect: { left: -200, right: 1000, width: 1200, height: 40 },
+    });
+    const rtlRightOffscreen = new FakeNode({
+      rect: { left: 1100, right: 1400, width: 300, height: 40 },
+      style: { position: 'absolute' },
+    });
+
+    const rtlEnv = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      direction: 'rtl',
+      bodyChildren: [rtlLeftOverflow, rtlRightOffscreen],
+    });
+    const rtlHighlighter = createOverflowHighlighter({ doc: rtlEnv.doc, win: rtlEnv.win });
+    rtlHighlighter.apply();
+
+    expect(rtlLeftOverflow.getAttribute(OVERFLOW_ATTR)).toBe('true');
+    expect(rtlRightOffscreen.getAttribute(OVERFLOW_ATTR)).toBeNull();
+  });
+
+  it('detects escaping fixed/absolute descendants inside clipping containers while pruning trapped ones', () => {
+    const escapingAbs = new FakeNode({
+      rect: { left: 900, right: 1200, width: 300, height: 40 },
+      style: { position: 'absolute' },
+    });
+    const escapingFixed = new FakeNode({
+      rect: { left: 900, right: 1200, width: 300, height: 40 },
+      style: { position: 'fixed' },
+    });
+    const clippedStatic = new FakeNode({
+      rect: { left: 0, right: 1500, width: 1500, height: 40 },
+      style: { position: 'static' },
+    });
+    const staticClipper = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 100 },
+      style: { overflowX: 'hidden', position: 'static' },
+      children: [clippedStatic, escapingAbs, escapingFixed],
+    });
+
+    const trappedAbs = new FakeNode({
+      rect: { left: 900, right: 1200, width: 300, height: 40 },
+      style: { position: 'absolute' },
+    });
+    const escapingFixedFromRel = new FakeNode({
+      rect: { left: 900, right: 1200, width: 300, height: 40 },
+      style: { position: 'fixed' },
+    });
+    const relativeClipper = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 100 },
+      style: { overflowX: 'hidden', position: 'relative' },
+      children: [trappedAbs, escapingFixedFromRel],
+    });
+
+    let trappedFixedRead = false;
+    const trappedFixed = new FakeNode({
+      rect: { left: 900, right: 1200, width: 300, height: 40 },
+      style: { position: 'fixed' },
+    });
+    trappedFixed.onReadRect = () => {
+      trappedFixedRead = true;
+    };
+    const transformedClipper = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 100 },
+      style: { overflowX: 'hidden', transform: 'translateZ(0)' },
+      children: [trappedFixed],
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [staticClipper, relativeClipper, transformedClipper],
+    });
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win });
+    highlighter.apply();
+
+    expect(clippedStatic.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(escapingAbs.getAttribute(OVERFLOW_ATTR)).toBe('true');
+    expect(escapingFixed.getAttribute(OVERFLOW_ATTR)).toBe('true');
+
+    expect(trappedAbs.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(escapingFixedFromRel.getAttribute(OVERFLOW_ATTR)).toBe('true');
+
+    expect(trappedFixed.getAttribute(OVERFLOW_ATTR)).toBeNull();
+    expect(trappedFixedRead).toBe(false);
   });
 });
 
@@ -881,5 +1016,14 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
     env.flushAnimationFrames();
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
+  });
+
+  it('registers pagehide cleanup listener without registering beforeunload', async () => {
+    const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
+    const addListenerCalls = (env.win.addEventListener as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0]
+    );
+    expect(addListenerCalls).toContain('pagehide');
+    expect(addListenerCalls).not.toContain('beforeunload');
   });
 });

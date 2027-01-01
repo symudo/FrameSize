@@ -18,6 +18,8 @@ const SKIP_OVERFLOW_TAGS = new Set([
 ]);
 
 const CLIPPING_OVERFLOW_VALUES = new Set(['hidden', 'clip', 'scroll', 'auto']);
+const FIXED_CB_CONTAIN_RE = /\b(paint|layout|strict|content)\b/i;
+const FIXED_CB_WILL_CHANGE_RE = /\b(transform|filter|perspective|backdrop-filter)\b/i;
 
 const HIGHLIGHT_STYLE_CSS = `
   [${OVERFLOW_ATTR}="true"] {
@@ -45,6 +47,40 @@ function isZeroOpacity(opacity: string | undefined): boolean {
   return !Number.isNaN(parsed) && parsed <= 0;
 }
 
+function isActiveCssValue(value: string | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized !== '' && normalized !== 'none';
+}
+
+function createsFixedContainingBlock(style: CSSStyleDeclaration): boolean {
+  const extended = style as CSSStyleDeclaration & {
+    backdropFilter?: string;
+    webkitBackdropFilter?: string;
+  };
+  if (
+    isActiveCssValue(style.transform) ||
+    isActiveCssValue(style.filter) ||
+    isActiveCssValue(style.perspective) ||
+    isActiveCssValue(extended.backdropFilter) ||
+    isActiveCssValue(extended.webkitBackdropFilter)
+  ) {
+    return true;
+  }
+  if (style.contain && FIXED_CB_CONTAIN_RE.test(style.contain)) {
+    return true;
+  }
+  if (style.willChange && FIXED_CB_WILL_CHANGE_RE.test(style.willChange)) {
+    return true;
+  }
+  return false;
+}
+
+function isPositioned(style: CSSStyleDeclaration): boolean {
+  const pos = style.position;
+  return Boolean(pos && pos !== 'static');
+}
+
 export function collectOverflowingElements(
   doc: Document = document,
   win: Window = window
@@ -61,8 +97,16 @@ export function collectOverflowingElements(
   const clientWidth = docEl?.clientWidth ?? win.innerWidth;
   const scrollLeft = win.scrollX || docEl?.scrollLeft || 0;
   const getStyle = win.getComputedStyle.bind(win);
+  const docStyle = docEl ? getStyle(docEl) : null;
+  const isRtl = docStyle?.direction === 'rtl';
 
-  const walk = (el: Element, currentShadowRoot: ShadowRoot | null): void => {
+  const walk = (
+    el: Element,
+    currentShadowRoot: ShadowRoot | null,
+    clippedFlow: boolean,
+    clippedAbs: boolean,
+    clippedFixed: boolean
+  ): void => {
     if (el.id === TOOLTIP_HOST_ID) return;
 
     const tag = el.tagName ? el.tagName.toUpperCase() : '';
@@ -76,17 +120,25 @@ export function collectOverflowingElements(
       return;
     }
 
+    const isFixed = style.position === 'fixed';
+    const isAbsolute = style.position === 'absolute';
+    const isClippedByAncestor = isFixed
+      ? clippedFixed
+      : isAbsolute
+        ? clippedAbs
+        : clippedFlow;
+
     const overflowX = style.overflowX || style.overflow || 'visible';
     const clipsChildren = CLIPPING_OVERFLOW_VALUES.has(overflowX);
     const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
 
-    if (!isSelfHidden && style.display !== 'contents') {
+    if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 || rect.height > 0) {
-        const isFixed = style.position === 'fixed';
         const left = isFixed ? rect.left : rect.left + scrollLeft;
         const right = isFixed ? rect.right : rect.right + scrollLeft;
-        if (right > clientWidth + 1 || left < -1) {
+        const overflows = isRtl ? left < -1 : right > clientWidth + 1;
+        if (overflows) {
           elements.add(el);
           if (currentShadowRoot) {
             shadowRoots.add(currentShadowRoot);
@@ -95,27 +147,43 @@ export function collectOverflowingElements(
       }
     }
 
-    if (tag === 'SVG' || clipsChildren) {
+    if (tag === 'SVG') {
+      return;
+    }
+
+    // If `el` escaped an ancestor clip (e.g. unclipped fixed/absolute), its subtree
+    // is no longer subject to the escaped ancestor clip(s).
+    const effectiveClippedFlow = isClippedByAncestor ? clippedFlow : false;
+    const effectiveClippedAbs = isClippedByAncestor ? clippedAbs : false;
+    const effectiveClippedFixed = isClippedByAncestor ? clippedFixed : false;
+
+    const nextClippedFlow = effectiveClippedFlow || clipsChildren;
+    const fixedCB = createsFixedContainingBlock(style);
+    const absCB = isPositioned(style) || fixedCB;
+    const nextClippedAbs = effectiveClippedAbs || (nextClippedFlow && absCB);
+    const nextClippedFixed = effectiveClippedFixed || (nextClippedFlow && fixedCB);
+
+    if (nextClippedFlow && nextClippedAbs && nextClippedFixed) {
       return;
     }
 
     const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
     if (shadow && shadow.children) {
       for (const child of Array.from(shadow.children)) {
-        walk(child, shadow);
+        walk(child, shadow, nextClippedFlow, nextClippedAbs, nextClippedFixed);
       }
     }
 
     if (el.children) {
       for (const child of Array.from(el.children)) {
-        walk(child, currentShadowRoot);
+        walk(child, currentShadowRoot, nextClippedFlow, nextClippedAbs, nextClippedFixed);
       }
     }
   };
 
   if (root.children) {
     for (const child of Array.from(root.children)) {
-      walk(child, null);
+      walk(child, null, false, false, false);
     }
   }
 
@@ -136,6 +204,25 @@ export interface OverflowHighlighterOptions {
   debounceMs?: number;
 }
 
+function derefLive<T extends object>(refs: Set<WeakRef<T>>): Set<T> {
+  const live = new Set<T>();
+  for (const ref of refs) {
+    const target = ref.deref();
+    if (target !== undefined) {
+      live.add(target);
+    }
+  }
+  return live;
+}
+
+function toWeakRefs<T extends object>(items: Set<T>): Set<WeakRef<T>> {
+  const refs = new Set<WeakRef<T>>();
+  for (const item of items) {
+    refs.add(new WeakRef(item));
+  }
+  return refs;
+}
+
 export function createOverflowHighlighter(
   options: OverflowHighlighterOptions = {}
 ): OverflowHighlighter {
@@ -144,8 +231,8 @@ export function createOverflowHighlighter(
   const debounceMs = options.debounceMs ?? 120;
 
   let active = false;
-  let highlightedElements = new Set<Element>();
-  let styledShadowRoots = new Set<ShadowRoot>();
+  let highlightedElementRefs = new Set<WeakRef<Element>>();
+  let styledShadowRootRefs = new Set<WeakRef<ShadowRoot>>();
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let rafId: number | null = null;
 
@@ -192,16 +279,16 @@ export function createOverflowHighlighter(
 
   const clear = (): void => {
     cancelScheduledSync();
-    for (const el of highlightedElements) {
+    for (const el of derefLive(highlightedElementRefs)) {
       el.removeAttribute(OVERFLOW_ATTR);
     }
-    highlightedElements.clear();
+    highlightedElementRefs.clear();
 
     removeStyleFromRoot(doc);
-    for (const sr of styledShadowRoots) {
+    for (const sr of derefLive(styledShadowRootRefs)) {
       removeStyleFromRoot(sr);
     }
-    styledShadowRoots.clear();
+    styledShadowRootRefs.clear();
 
     active = false;
   };
@@ -219,29 +306,32 @@ export function createOverflowHighlighter(
     const { elements: nextElements, shadowRoots: nextShadowRoots } =
       collectOverflowingElements(doc, win);
 
+    const prevShadowRoots = derefLive(styledShadowRootRefs);
+    const prevElements = derefLive(highlightedElementRefs);
+
     // Write phase: batch all DOM mutations after reads complete
     ensureStyleInRoot(doc);
     for (const sr of nextShadowRoots) {
       ensureStyleInRoot(sr);
     }
-    for (const sr of styledShadowRoots) {
+    for (const sr of prevShadowRoots) {
       if (!nextShadowRoots.has(sr)) {
         removeStyleFromRoot(sr);
       }
     }
-    styledShadowRoots = nextShadowRoots;
+    styledShadowRootRefs = toWeakRefs(nextShadowRoots);
 
-    for (const prevEl of highlightedElements) {
+    for (const prevEl of prevElements) {
       if (!nextElements.has(prevEl)) {
         prevEl.removeAttribute(OVERFLOW_ATTR);
       }
     }
     for (const nextEl of nextElements) {
-      if (!highlightedElements.has(nextEl)) {
+      if (!prevElements.has(nextEl)) {
         nextEl.setAttribute(OVERFLOW_ATTR, 'true');
       }
     }
-    highlightedElements = nextElements;
+    highlightedElementRefs = toWeakRefs(nextElements);
 
     active = true;
     return true;

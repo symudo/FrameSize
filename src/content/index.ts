@@ -311,10 +311,6 @@ if (window === window.top && !winGuard.__framesizeContentLoaded) {
     overflowHighlighter.clear();
   });
 
-  window.addEventListener('beforeunload', () => {
-    overflowHighlighter.clear();
-  });
-
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) return;
     hideTooltipNow();

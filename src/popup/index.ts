@@ -523,7 +523,7 @@ function bindEvents(): void {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
-        screen: getWindowScreenWorkArea(1920, 1080),
+        screen: getPopupScreenWorkArea(),
         windowId,
       });
       updateMetricsUI(dims);
