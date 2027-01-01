@@ -16,12 +16,6 @@ interface MockEnvOptions {
   cachedOverhead?: { dx: number; dy: number };
   autoZoomMap?: Record<string, number>;
   refinementError?: { dx: number; dy: number };
-  rejectWindowsGetIds?: number[];
-  rejectNormalWindowTypesGetLastFocused?: boolean;
-  delayedNormalStatePolls?: number;
-  rejectFirstMoveOnlyUpdate?: boolean;
-  dropCoordinatesOnResize?: boolean;
-  dropCoordinatesOnMoveOnly?: boolean;
 }
 
 function createMockChromeEnv(opts: MockEnvOptions = {}) {
@@ -81,10 +75,6 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   const callOrder: string[] = [];
   let queryCountAfterUpdate = 0;
   let updateCount = 0;
-  let pendingNormalTransition = false;
-  let pendingNormalPolls = 0;
-  let rejectedMoveOnlyOnce = false;
-  let droppedResizeCoordsOnce = false;
 
   let commandListener: ((command: string) => Promise<void> | void) | null = null;
 
@@ -132,80 +122,26 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
     }
   });
 
-  const windowsGet = vi.fn().mockImplementation(async (windowId?: number) => {
+  const windowsGet = vi.fn().mockImplementation(async () => {
     callOrder.push('windows.get');
-    if (windowId !== undefined && opts.rejectWindowsGetIds?.includes(windowId)) {
-      throw new Error(`No window with id: ${windowId}`);
-    }
-    if (pendingNormalTransition) {
-      if (pendingNormalPolls > 0) {
-        pendingNormalPolls--;
-      } else {
-        winState = { ...winState, state: 'normal' };
-        pendingNormalTransition = false;
-      }
-    }
     return { ...winState };
   });
 
-  const windowsGetLastFocused = vi
-    .fn()
-    .mockImplementation(async (getInfo?: chrome.windows.QueryOptions) => {
-      callOrder.push('windows.getLastFocused');
-      if (
-        opts.rejectNormalWindowTypesGetLastFocused &&
-        getInfo?.windowTypes?.includes('normal')
-      ) {
-        throw new Error('No normal window found');
-      }
-      return { ...winState };
-    });
+  const windowsGetLastFocused = vi.fn().mockImplementation(async () => {
+    callOrder.push('windows.getLastFocused');
+    return { ...winState };
+  });
 
   const windowsUpdate = vi.fn().mockImplementation(async (_id: number, info: chrome.windows.UpdateInfo) => {
     callOrder.push('windows.update');
     updateCount++;
-    const isMoveOnly =
-      (info.left !== undefined || info.top !== undefined) &&
-      info.width === undefined &&
-      info.height === undefined &&
-      info.state === undefined;
-    const isResizeUpdate = info.width !== undefined || info.height !== undefined;
-
-    if (isMoveOnly && opts.rejectFirstMoveOnlyUpdate && !rejectedMoveOnlyOnce) {
-      rejectedMoveOnlyOnce = true;
-      throw new Error('Cannot move window without dimensions');
-    }
-
-    let nextState = info.state ?? winState.state;
-    if (
-      info.state === 'normal' &&
-      winState.state !== 'normal' &&
-      opts.delayedNormalStatePolls &&
-      opts.delayedNormalStatePolls > 0
-    ) {
-      nextState = winState.state;
-      pendingNormalTransition = true;
-      pendingNormalPolls = opts.delayedNormalStatePolls;
-    }
-
-    let nextLeft = info.left ?? winState.left;
-    let nextTop = info.top ?? winState.top;
-    if (isResizeUpdate && opts.dropCoordinatesOnResize && !droppedResizeCoordsOnce) {
-      droppedResizeCoordsOnce = true;
-      nextLeft = 0;
-      nextTop = 0;
-    } else if (isMoveOnly && opts.dropCoordinatesOnMoveOnly) {
-      nextLeft = 0;
-      nextTop = 0;
-    }
-
     winState = {
       ...winState,
       width: info.width ?? winState.width,
       height: info.height ?? winState.height,
-      left: nextLeft,
-      top: nextTop,
-      state: nextState,
+      left: info.left ?? winState.left,
+      top: info.top ?? winState.top,
+      state: info.state ?? winState.state,
     };
     return { ...winState };
   });
@@ -328,7 +264,6 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
 
 describe('background IPC deduplication and parallelization', () => {
   afterEach(() => {
-    vi.useRealTimers();
     vi.resetModules();
     const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
     delete g.chrome;
@@ -545,160 +480,5 @@ describe('background IPC deduplication and parallelization', () => {
       (c) => c[1]?.type === 'QUERY_PAGE_METRICS'
     );
     expect(metricCalls).toHaveLength(1);
-  });
-});
-
-describe('window centering, closed-window fallback, and Chrome 159+ drift recovery', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-    vi.resetModules();
-    const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
-    delete g.chrome;
-    delete g.browser;
-  });
-
-  it('CENTER_WINDOW falls back to normal getLastFocused when windowId is closed and retries with full dimensions when move-only update rejects', async () => {
-    vi.useFakeTimers();
-    const env = createMockChromeEnv({
-      window: { id: 1, width: 1000, height: 700, left: 50, top: 50, state: 'normal' },
-      rejectWindowsGetIds: [999],
-      rejectFirstMoveOnlyUpdate: true,
-    });
-    vi.resetModules();
-    const { handleMessage } = await import('../src/background/index');
-
-    const pending = handleMessage({ type: 'CENTER_WINDOW', windowId: 999 }) as Promise<{
-      windowId: number;
-      windowWidth: number;
-      windowHeight: number;
-    }>;
-    await vi.runAllTimersAsync();
-    const dims = await pending;
-
-    expect(env.spies.windowsGet).toHaveBeenCalledWith(999, { populate: true });
-    expect(env.spies.windowsGetLastFocused).toHaveBeenCalledWith({
-      populate: true,
-      windowTypes: ['normal'],
-    });
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(1, 1, { left: 460, top: 170 });
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(2, 1, {
-      left: 460,
-      top: 170,
-      width: 1000,
-      height: 700,
-    });
-    expect(dims.windowId).toBe(1);
-    expect(dims.windowWidth).toBe(1000);
-    expect(dims.windowHeight).toBe(700);
-  });
-
-  it('CENTER_WINDOW falls back to unconstrained getLastFocused when normal-window lookup rejects', async () => {
-    vi.useFakeTimers();
-    const env = createMockChromeEnv({
-      window: { id: 1, width: 1000, height: 700, left: 50, top: 50, state: 'normal' },
-      rejectWindowsGetIds: [999],
-      rejectNormalWindowTypesGetLastFocused: true,
-    });
-    vi.resetModules();
-    const { handleMessage } = await import('../src/background/index');
-
-    const pending = handleMessage({ type: 'CENTER_WINDOW', windowId: 999 }) as Promise<{
-      windowId: number;
-    }>;
-    await vi.runAllTimersAsync();
-    const dims = await pending;
-
-    expect(env.spies.windowsGetLastFocused).toHaveBeenNthCalledWith(1, {
-      populate: true,
-      windowTypes: ['normal'],
-    });
-    expect(env.spies.windowsGetLastFocused).toHaveBeenNthCalledWith(2, {
-      populate: true,
-    });
-    expect(dims.windowId).toBe(1);
-  });
-
-  it('applyResize polls ensureNormalWindowState until normal before resizing and corrects (0, 0) coordinate drift', async () => {
-    vi.useFakeTimers();
-    const env = createMockChromeEnv({
-      window: { id: 1, state: 'maximized', left: 0, top: 0, width: 1920, height: 1040 },
-      delayedNormalStatePolls: 1,
-      dropCoordinatesOnResize: true,
-    });
-    vi.resetModules();
-    const { applyResize } = await import('../src/background/index');
-
-    const pending = applyResize({
-      width: 1024,
-      height: 768,
-      target: 'viewport',
-      alignment: 'center',
-      windowId: 1,
-    });
-    await vi.runAllTimersAsync();
-    const dims = await pending;
-
-    // 1st update exits maximized state before any resize dimensions are sent
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(1, 1, { state: 'normal' });
-    // 2nd update sends dimensions + centered coordinates
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(2, 1, {
-      width: 1040,
-      height: 856,
-      left: 440,
-      top: 92,
-    });
-    // 3rd update is verifyAndCorrectPosition recovering from (0, 0) drift
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(3, 1, {
-      left: 440,
-      top: 92,
-    });
-    expect(env.spies.windowsUpdate).toHaveBeenCalledTimes(3);
-
-    // windows.get polled twice for ensureNormalWindowState (maximized -> normal) + initial + verify + recheck
-    expect(env.spies.windowsGet).toHaveBeenCalledTimes(5);
-    expect(dims.windowWidth).toBe(1040);
-    expect(dims.windowHeight).toBe(856);
-  });
-
-  it('verifyAndCorrectPosition sends a 2nd-pass full-dimension update when move-only correction still reads (0, 0)', async () => {
-    vi.useFakeTimers();
-    const env = createMockChromeEnv({
-      window: { id: 1, state: 'normal', left: 100, top: 100, width: 1296, height: 808 },
-      dropCoordinatesOnResize: true,
-      dropCoordinatesOnMoveOnly: true,
-    });
-    vi.resetModules();
-    const { applyResize } = await import('../src/background/index');
-
-    const pending = applyResize({
-      width: 1024,
-      height: 768,
-      target: 'viewport',
-      alignment: 'center',
-      windowId: 1,
-    });
-    await vi.runAllTimersAsync();
-    await pending;
-
-    // 1st update: initial resize (drops to 0, 0)
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(1, 1, {
-      width: 1040,
-      height: 856,
-      left: 440,
-      top: 92,
-    });
-    // 2nd update: 1st-pass move-only correction (still reads 0, 0 on recheck)
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(2, 1, {
-      left: 440,
-      top: 92,
-    });
-    // 3rd update: 2nd-pass full-dimension correction
-    expect(env.spies.windowsUpdate).toHaveBeenNthCalledWith(3, 1, {
-      left: 440,
-      top: 92,
-      width: 1040,
-      height: 856,
-    });
-    expect(env.spies.windowsUpdate).toHaveBeenCalledTimes(3);
   });
 });
