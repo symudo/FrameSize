@@ -9,6 +9,13 @@ import {
   parseDimensionInputs,
 } from '../shared/presets';
 import { loadAppData, savePresets } from '../shared/storage';
+import {
+  DEFAULT_BROWSER_COMMANDS,
+  diagnosePresetShortcuts,
+  formatShortcutDiagnosticTooltip,
+  loadBrowserCommandShortcuts,
+  type BrowserCommandShortcut,
+} from '../shared/shortcuts';
 import type {
   CurrentDimensions,
   Preset,
@@ -29,6 +36,7 @@ let lastAlertAnnouncement = '';
 let bannerTextEl: HTMLSpanElement | null = null;
 let bannerActionBtn: HTMLButtonElement | null = null;
 let bannerActionHandler: (() => void) | null = null;
+let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let t: (key: I18nKey) => string = createTranslator('auto');
 
 const ALERT_REANNOUNCE_DELAY_MS = 100;
@@ -357,8 +365,13 @@ function renderPresets(): void {
   }
 
   let buttonToRestore: HTMLButtonElement | null = null;
+  const shortcutDiagnostics = diagnosePresetShortcuts(presets, {
+    enablePageShortcuts: settings.enablePageShortcuts,
+    commands: browserCommands,
+  });
 
-  for (const preset of presets) {
+  for (let idx = 0; idx < presets.length; idx++) {
+    const preset = presets[idx];
     const li = document.createElement('li');
     li.className = 'preset-item';
     if (isPresetMatchingCurrent(preset)) {
@@ -388,10 +401,27 @@ function renderPresets(): void {
     dimsEl.textContent = formatPresetDimensions(preset.width, preset.height);
     right.appendChild(dimsEl);
 
+    let shortcutDescEl: HTMLSpanElement | null = null;
     if (preset.shortcut) {
+      const diag = shortcutDiagnostics.get(preset.id);
       const kbd = document.createElement('span');
       kbd.className = 'kbd';
+      if (diag?.status === 'disabled') {
+        kbd.classList.add('kbd-disabled');
+      } else if (diag?.status === 'conflict') {
+        kbd.classList.add('kbd-conflict');
+      }
       kbd.textContent = preset.shortcut;
+      const tooltip = formatShortcutDiagnosticTooltip(preset.shortcut, diag, t);
+      kbd.title = tooltip;
+      if (diag && diag.status !== 'active') {
+        const descId = `popup-shortcut-desc-${idx}`;
+        shortcutDescEl = document.createElement('span');
+        shortcutDescEl.id = descId;
+        shortcutDescEl.className = 'sr-only';
+        shortcutDescEl.textContent = tooltip;
+        applyBtn.setAttribute('aria-describedby', descId);
+      }
       right.appendChild(kbd);
     }
 
@@ -416,7 +446,11 @@ function renderPresets(): void {
       void applyPreset(preset.id, true);
     });
 
-    li.append(applyBtn, popBtn);
+    if (shortcutDescEl) {
+      li.append(applyBtn, shortcutDescEl, popBtn);
+    } else {
+      li.append(applyBtn, popBtn);
+    }
     list.appendChild(li);
 
     if (focusedPresetId === preset.id) {
@@ -689,11 +723,13 @@ function bindEvents(): void {
 
 export async function init(): Promise<void> {
   const appDataPromise = loadAppData();
+  const commandsPromise = loadBrowserCommandShortcuts();
   const dimsPromise = fetchCurrentDimensions().catch(() => null);
 
-  const data = await appDataPromise;
+  const [data, commands] = await Promise.all([appDataPromise, commandsPromise]);
   presets = data.presets;
   settings = data.settings;
+  browserCommands = commands;
   t = createTranslator(settings.language);
   applyDocumentLanguage(settings.language);
 
