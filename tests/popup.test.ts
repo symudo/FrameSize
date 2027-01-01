@@ -538,8 +538,6 @@ describe('popup semantic buttons, aria-pressed sync, and keyboard focus', () => 
   });
 });
 
-type FakeElement = ReturnType<typeof createFakeElement>;
-
 async function triggerClick(el: FakeElement): Promise<void> {
   const clickCall = el.addEventListener.mock.calls.find(([event]) => event === 'click');
   expect(clickCall).toBeDefined();
