@@ -1348,6 +1348,27 @@ describe('content overflow detection & highlighting', () => {
     highlighter.scheduleSync();
     expect(layoutReads).toBe(2); // scrollWidth + clientWidth
     expect(highlighter.isActive()).toBe(false);
+
+    // Non-finite values (NaN / Infinity) fall back to measureHorizontalOverflowPx(doc)
+    currentScrollWidth = 1200;
+    highlighter.apply();
+    expect(highlighter.isActive()).toBe(true);
+
+    layoutReads = 0;
+    currentScrollWidth = 1000;
+    highlighter.scheduleSync(Number.NaN);
+    expect(layoutReads).toBe(2);
+    expect(highlighter.isActive()).toBe(false);
+
+    currentScrollWidth = 1200;
+    highlighter.apply();
+    expect(highlighter.isActive()).toBe(true);
+
+    layoutReads = 0;
+    currentScrollWidth = 1000;
+    highlighter.scheduleSync(Number.POSITIVE_INFINITY);
+    expect(layoutReads).toBe(2);
+    expect(highlighter.isActive()).toBe(false);
   });
 
   it('ignores left off-screen elements in LTR pages (skip-link, collapsed drawer, sr-only) and checks left side in RTL pages', () => {
@@ -2057,7 +2078,7 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     expect(tip?.classList.contains('visible')).toBe(true);
   });
 
-  it('keeps !settings.tooltipEnabled resize path working via coalesced rAF without creating tooltip DOM', async () => {
+  it('calls overflowHighlighter.scheduleSync directly when !settings.tooltipEnabled without queuing redundant resize rAF', async () => {
     const env = await setupContentEnv({
       hidden: false,
       innerWidth: 1280,
@@ -2065,11 +2086,38 @@ describe('content HUD visibility and animation frame lifecycle', () => {
       settings: { tooltipEnabled: false },
     });
 
+    // When highlight is inactive, resize schedules neither rAF nor timers and creates no tooltip DOM
     env.dispatchResize(1100, 800);
     env.dispatchResize(1000, 760);
-    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+    expect(env.requestAnimationFrameMock).not.toHaveBeenCalled();
+    expect(env.win.setTimeout).not.toHaveBeenCalled();
+    expect(env.getTooltipEl()).toBeNull();
 
+    // When highlight is active, resize delegates directly to scheduleSync() so hiding the tab
+    // before the next frame does not cancel the scheduled overflow sync
+    env.win.getComputedStyle = () => ({});
+    env.documentElement.scrollWidth = 1400;
+    env.documentElement.clientWidth = 1000;
+    const toggleResp = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' });
+    expect(toggleResp).toHaveBeenCalledWith(
+      expect.objectContaining({ overflowHighlightActive: true })
+    );
+
+    env.dispatchResize(960, 760);
+    expect(env.requestAnimationFrameMock).not.toHaveBeenCalled();
+    expect(env.win.setTimeout).toHaveBeenCalledTimes(1);
+
+    // Hiding the tab before the next frame must not cancel scheduleSync's pending debounce timer
+    env.setHidden(true);
+    env.documentElement.scrollWidth = 960;
+    env.documentElement.clientWidth = 960;
+    vi.advanceTimersByTime(120);
     env.flushAnimationFrames();
+
+    const metricsResp = env.sendRuntimeMessage({ type: 'QUERY_PAGE_METRICS' });
+    expect(metricsResp).toHaveBeenCalledWith(
+      expect.objectContaining({ overflowHighlightActive: false })
+    );
     expect(env.getTooltipEl()).toBeNull();
   });
 

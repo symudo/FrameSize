@@ -348,7 +348,9 @@ export function createOverflowHighlighter(
   const scheduleSync = (measuredOverflowPx?: number): void => {
     if (!active) return;
     const overflowPx =
-      measuredOverflowPx !== undefined ? measuredOverflowPx : measureHorizontalOverflowPx(doc);
+      typeof measuredOverflowPx === 'number' && Number.isFinite(measuredOverflowPx)
+        ? measuredOverflowPx
+        : measureHorizontalOverflowPx(doc);
     if (overflowPx <= 0) {
       clear();
       return;
