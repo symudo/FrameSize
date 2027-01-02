@@ -40,22 +40,71 @@ export interface OverflowScanResult {
   elements: Set<Element>;
   shadowRoots: Set<ShadowRoot>;
   anyInViewport?: boolean;
+  firstScrollableMatch?: Element | null;
 }
 
-function isRectInViewport(
-  rect: DOMRect,
-  viewportWidth: number,
-  viewportHeight: number
-): boolean {
-  if (viewportWidth <= 0 || viewportHeight <= 0) {
+interface RectBounds {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+function isRectIntersecting(rect: DOMRect, bounds: RectBounds | null): boolean {
+  if (!bounds) {
     return true;
   }
+  if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) {
+    return false;
+  }
   return (
-    rect.bottom > 0 &&
-    rect.top < viewportHeight &&
-    rect.right > 0 &&
-    rect.left < viewportWidth
+    rect.bottom > bounds.top &&
+    rect.top < bounds.bottom &&
+    rect.right > bounds.left &&
+    rect.left < bounds.right
   );
+}
+
+function intersectBounds(
+  bounds: RectBounds | null,
+  rect: DOMRect,
+  clipX: boolean,
+  clipY: boolean
+): RectBounds | null {
+  if (!bounds || (!clipX && !clipY)) {
+    return bounds;
+  }
+  return {
+    left: clipX ? Math.max(bounds.left, rect.left) : bounds.left,
+    right: clipX ? Math.min(bounds.right, rect.right) : bounds.right,
+    top: clipY ? Math.max(bounds.top, rect.top) : bounds.top,
+    bottom: clipY ? Math.min(bounds.bottom, rect.bottom) : bounds.bottom,
+  };
+}
+
+function scrollElementIntoView(el: Element, prefersReducedMotion: boolean): void {
+  if (typeof el.scrollIntoView !== 'function') return;
+  if (!prefersReducedMotion) {
+    el.scrollIntoView({
+      behavior: 'smooth',
+      block: 'center',
+      inline: 'nearest',
+    });
+    return;
+  }
+  try {
+    el.scrollIntoView({
+      behavior: 'instant' as ScrollBehavior,
+      block: 'center',
+      inline: 'nearest',
+    });
+  } catch {
+    el.scrollIntoView({
+      behavior: 'auto',
+      block: 'center',
+      inline: 'nearest',
+    });
+  }
 }
 
 function isZeroOpacity(opacity: string | undefined): boolean {
@@ -112,20 +161,35 @@ export function collectOverflowingElements(
   }
 
   const clientWidth = docEl?.clientWidth ?? win.innerWidth;
-  const viewportWidth = docEl?.clientWidth || win.innerWidth || 0;
-  const viewportHeight = docEl?.clientHeight || win.innerHeight || 0;
+  const viewportWidth =
+    typeof win.innerWidth === 'number' && win.innerWidth > 0
+      ? win.innerWidth
+      : (docEl?.clientWidth ?? 0);
+  const viewportHeight =
+    typeof win.innerHeight === 'number' && win.innerHeight > 0
+      ? win.innerHeight
+      : (docEl?.clientHeight ?? 0);
+  const initialVisibleBounds: RectBounds | null =
+    viewportWidth > 0 && viewportHeight > 0
+      ? { left: 0, top: 0, right: viewportWidth, bottom: viewportHeight }
+      : null;
   const scrollLeft = win.scrollX || docEl?.scrollLeft || 0;
   const getStyle = win.getComputedStyle.bind(win);
   const docStyle = docEl ? getStyle(docEl) : null;
   const isRtl = docStyle?.direction === 'rtl';
   let anyInViewport = false;
+  let firstScrollableMatch: Element | null = null;
 
   const walk = (
     el: Element,
     currentShadowRoot: ShadowRoot | null,
     clippedFlow: boolean,
     clippedAbs: boolean,
-    clippedFixed: boolean
+    clippedFixed: boolean,
+    visibleFlow: RectBounds | null,
+    visibleAbs: RectBounds | null,
+    visibleFixed: RectBounds | null,
+    inFixedContainingBlock: boolean
   ): void => {
     if (el.id === TOOLTIP_HOST_ID) return;
 
@@ -147,21 +211,33 @@ export function collectOverflowingElements(
       : isAbsolute
         ? clippedAbs
         : clippedFlow;
+    const currentVisibleBounds = isFixed
+      ? visibleFixed
+      : isAbsolute
+        ? visibleAbs
+        : visibleFlow;
 
     const overflowX = style.overflowX || style.overflow || 'visible';
-    const clipsChildren = CLIPPING_OVERFLOW_VALUES.has(overflowX);
+    const overflowY = style.overflowY || style.overflow || 'visible';
+    const clipsX = CLIPPING_OVERFLOW_VALUES.has(overflowX);
+    const clipsY = CLIPPING_OVERFLOW_VALUES.has(overflowY);
     const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
 
+    let measuredRect: DOMRect | null = null;
     if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) {
-        const left = isFixed ? rect.left : rect.left + scrollLeft;
-        const right = isFixed ? rect.right : rect.right + scrollLeft;
+      measuredRect = el.getBoundingClientRect();
+      if (measuredRect.width > 0 || measuredRect.height > 0) {
+        const left = isFixed ? measuredRect.left : measuredRect.left + scrollLeft;
+        const right = isFixed ? measuredRect.right : measuredRect.right + scrollLeft;
         const overflows = isRtl ? left < -1 : right > clientWidth + 1;
         if (overflows) {
           elements.add(el);
-          if (!anyInViewport && isRectInViewport(rect, viewportWidth, viewportHeight)) {
+          if (!anyInViewport && isRectIntersecting(measuredRect, currentVisibleBounds)) {
             anyInViewport = true;
+          }
+          const isViewportFixed = isFixed && !inFixedContainingBlock;
+          if (!isViewportFixed && firstScrollableMatch === null) {
+            firstScrollableMatch = el;
           }
           if (currentShadowRoot) {
             shadowRoots.add(currentShadowRoot);
@@ -180,7 +256,7 @@ export function collectOverflowingElements(
     const effectiveClippedAbs = isClippedByAncestor ? clippedAbs : false;
     const effectiveClippedFixed = isClippedByAncestor ? clippedFixed : false;
 
-    const nextClippedFlow = effectiveClippedFlow || clipsChildren;
+    const nextClippedFlow = effectiveClippedFlow || clipsX;
     const fixedCB = createsFixedContainingBlock(style);
     const absCB = isPositioned(style) || fixedCB;
     const nextClippedAbs = effectiveClippedAbs || (nextClippedFlow && absCB);
@@ -190,27 +266,66 @@ export function collectOverflowingElements(
       return;
     }
 
+    let nextVisibleFlow = currentVisibleBounds;
+    if ((clipsX || clipsY) && style.display !== 'contents' && currentVisibleBounds) {
+      const clipRect = measuredRect ?? el.getBoundingClientRect();
+      nextVisibleFlow = intersectBounds(currentVisibleBounds, clipRect, clipsX, clipsY);
+    }
+    const nextVisibleAbs = absCB ? nextVisibleFlow : visibleAbs;
+    const nextVisibleFixed = fixedCB ? nextVisibleFlow : visibleFixed;
+    const nextInFixedContainingBlock = inFixedContainingBlock || fixedCB;
+
     const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
     if (shadow && shadow.children) {
       for (const child of Array.from(shadow.children)) {
-        walk(child, shadow, nextClippedFlow, nextClippedAbs, nextClippedFixed);
+        walk(
+          child,
+          shadow,
+          nextClippedFlow,
+          nextClippedAbs,
+          nextClippedFixed,
+          nextVisibleFlow,
+          nextVisibleAbs,
+          nextVisibleFixed,
+          nextInFixedContainingBlock
+        );
       }
     }
 
     if (el.children) {
       for (const child of Array.from(el.children)) {
-        walk(child, currentShadowRoot, nextClippedFlow, nextClippedAbs, nextClippedFixed);
+        walk(
+          child,
+          currentShadowRoot,
+          nextClippedFlow,
+          nextClippedAbs,
+          nextClippedFixed,
+          nextVisibleFlow,
+          nextVisibleAbs,
+          nextVisibleFixed,
+          nextInFixedContainingBlock
+        );
       }
     }
   };
 
   if (root.children) {
     for (const child of Array.from(root.children)) {
-      walk(child, null, false, false, false);
+      walk(
+        child,
+        null,
+        false,
+        false,
+        false,
+        initialVisibleBounds,
+        initialVisibleBounds,
+        initialVisibleBounds,
+        false
+      );
     }
   }
 
-  return { elements, shadowRoots, anyInViewport };
+  return { elements, shadowRoots, anyInViewport, firstScrollableMatch };
 }
 
 export interface OverflowHighlighter {
@@ -334,6 +449,7 @@ export function createOverflowHighlighter(
       elements: nextElements,
       shadowRoots: nextShadowRoots,
       anyInViewport,
+      firstScrollableMatch,
     } = collectOverflowingElements(doc, win);
     if (nextElements.size === 0) {
       clear();
@@ -370,18 +486,11 @@ export function createOverflowHighlighter(
     matchCount = nextElements.size;
     active = true;
 
-    if (allowScroll && !wasActive && !anyInViewport) {
-      const firstMatch = nextElements.values().next().value;
-      if (firstMatch && typeof firstMatch.scrollIntoView === 'function') {
-        const prefersReducedMotion =
-          typeof win.matchMedia === 'function' &&
-          Boolean(win.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
-        firstMatch.scrollIntoView({
-          behavior: prefersReducedMotion ? 'auto' : 'smooth',
-          block: 'center',
-          inline: 'nearest',
-        });
-      }
+    if (allowScroll && !wasActive && !anyInViewport && firstScrollableMatch) {
+      const prefersReducedMotion =
+        typeof win.matchMedia === 'function' &&
+        Boolean(win.matchMedia('(prefers-reduced-motion: reduce)')?.matches);
+      scrollElementIntoView(firstScrollableMatch, prefersReducedMotion);
     }
 
     return true;

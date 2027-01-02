@@ -35,6 +35,8 @@ interface MockEnvOptions {
   refinementError?: { dx: number; dy: number };
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  overflowMatchCount?: number;
+  overflowMatchCountOnToggle?: number;
 }
 
 function createMockChromeEnv(opts: MockEnvOptions = {}) {
@@ -50,6 +52,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let metricsUnavailable = Boolean(opts.restricted || opts.metricsUnavailable);
   let currentOverflowPx = opts.horizontalOverflowPx ?? 0;
   let currentOverflowHighlightActive = opts.overflowHighlightActive ?? false;
+  let currentOverflowMatchCount = opts.overflowMatchCount;
 
   const windowsMap = new Map<number, chrome.windows.Window>();
   const overheadByWinId = new Map<number, { dx: number; dy: number }>();
@@ -330,6 +333,9 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        ...(currentOverflowMatchCount !== undefined
+          ? { overflowMatchCount: currentOverflowMatchCount }
+          : {}),
       };
       return metrics;
     }
@@ -342,12 +348,20 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       const oh = (winId !== undefined ? overheadByWinId.get(winId) : undefined) ?? defaultOverhead;
       const currentZoom = zoomByTabId.get(tid) ?? 1;
       currentOverflowHighlightActive = currentOverflowPx > 0 ? !currentOverflowHighlightActive : false;
+      if (opts.overflowMatchCountOnToggle !== undefined) {
+        currentOverflowMatchCount = currentOverflowHighlightActive
+          ? opts.overflowMatchCountOnToggle
+          : 0;
+      }
       return {
         innerWidth: Math.round(((win?.width ?? 1280) - oh.dx) / currentZoom),
         innerHeight: Math.round(((win?.height ?? 800) - oh.dy) / currentZoom),
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        ...(currentOverflowMatchCount !== undefined
+          ? { overflowMatchCount: currentOverflowMatchCount }
+          : {}),
       } satisfies ViewportMetrics;
     }
     return { ok: true };
@@ -820,11 +834,69 @@ describe('background IPC deduplication and parallelization', () => {
       isRestrictedPage: boolean;
       horizontalOverflowPx: number;
       overflowHighlightActive: boolean;
+      overflowMatchCount?: number;
     };
 
     expect(dims.isRestrictedPage).toBe(true);
     expect(dims.horizontalOverflowPx).toBe(0);
     expect(dims.overflowHighlightActive).toBe(false);
+    expect(dims.overflowMatchCount).toBe(0);
+  });
+
+  it('propagates overflowMatchCount, guards non-finite values, and preserves undefined for legacy content scripts', async () => {
+    createMockChromeEnv({
+      horizontalOverflowPx: 55,
+      overflowHighlightActive: false,
+      overflowMatchCount: 0,
+      overflowMatchCountOnToggle: 4,
+    });
+    vi.resetModules();
+    const { getCurrentDimensions, applyResize, handleMessage } = await import(
+      '../src/background/index'
+    );
+
+    const initial = await getCurrentDimensions(undefined, false, 1);
+    expect(initial.overflowMatchCount).toBe(0);
+
+    const toggledOn = (await handleMessage({
+      type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
+      windowId: 1,
+    })) as { overflowHighlightActive: boolean; overflowMatchCount?: number };
+    expect(toggledOn.overflowHighlightActive).toBe(true);
+    expect(toggledOn.overflowMatchCount).toBe(4);
+
+    const resized = await applyResize({
+      width: 1000,
+      height: 700,
+      target: 'viewport',
+      alignment: 'keep',
+      windowId: 1,
+    });
+    expect(resized.overflowHighlightActive).toBe(true);
+    expect(resized.overflowMatchCount).toBe(4);
+
+    // Non-finite numbers are sanitized to 0
+    createMockChromeEnv({
+      horizontalOverflowPx: Number.POSITIVE_INFINITY,
+      overflowHighlightActive: true,
+      overflowMatchCount: Number.NaN,
+    });
+    vi.resetModules();
+    const bgNonFinite = await import('../src/background/index');
+    const sanitized = await bgNonFinite.getCurrentDimensions(undefined, false, 1);
+    expect(sanitized.horizontalOverflowPx).toBe(0);
+    expect(sanitized.overflowMatchCount).toBe(0);
+
+    // Legacy content script omitting overflowMatchCount preserves undefined when active
+    createMockChromeEnv({
+      horizontalOverflowPx: 42,
+      overflowHighlightActive: true,
+    });
+    vi.resetModules();
+    const bgLegacy = await import('../src/background/index');
+    const legacyDims = await bgLegacy.getCurrentDimensions(undefined, false, 1);
+    expect(legacyDims.overflowHighlightActive).toBe(true);
+    expect(legacyDims.overflowMatchCount).toBeUndefined();
   });
 });
 

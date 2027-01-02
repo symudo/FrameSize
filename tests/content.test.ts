@@ -844,6 +844,7 @@ interface FakeComputedStyle {
   position?: string;
   overflow?: string;
   overflowX?: string;
+  overflowY?: string;
   direction?: string;
   transform?: string;
   filter?: string;
@@ -874,6 +875,7 @@ class FakeNode {
   attributes = new Map<string, string>();
   textContent = '';
   removed = false;
+  scrollIntoView = vi.fn();
   onReadRect?: () => void;
   onMutate?: (op: string) => void;
 
@@ -954,15 +956,19 @@ class FakeShadowRoot {
 
 function createFakeEnv(params: {
   clientWidth?: number;
+  clientHeight?: number;
+  innerHeight?: number;
   scrollWidth?: number;
   scrollX?: number;
   direction?: 'ltr' | 'rtl';
   bodyChildren?: FakeNode[];
+  prefersReducedMotion?: boolean;
 }) {
   const head = new FakeNode({ tagName: 'HEAD' });
   const body = new FakeNode({ tagName: 'BODY', children: params.bodyChildren ?? [] });
   const docEl = {
     clientWidth: params.clientWidth ?? 1000,
+    ...(params.clientHeight !== undefined ? { clientHeight: params.clientHeight } : {}),
     scrollWidth: params.scrollWidth ?? 1200,
     scrollLeft: params.scrollX ?? 0,
     computedStyle: { direction: params.direction ?? 'ltr' } as FakeComputedStyle,
@@ -985,9 +991,20 @@ function createFakeEnv(params: {
   const rafs: Array<{ id: number; cb: () => void; cleared: boolean }> = [];
   let nextId = 1;
 
+  const matchMedia = vi.fn((query: string) => ({
+    matches:
+      query === '(prefers-reduced-motion: reduce)' && Boolean(params.prefersReducedMotion),
+  }));
+
   const win = {
     innerWidth: params.clientWidth ?? 1000,
+    ...(params.innerHeight !== undefined
+      ? { innerHeight: params.innerHeight }
+      : params.clientHeight !== undefined
+        ? { innerHeight: params.clientHeight }
+        : {}),
     scrollX: params.scrollX ?? 0,
+    matchMedia,
     getComputedStyle(el: FakeNode): CSSStyleDeclaration {
       const s = el.computedStyle ?? {};
       return {
@@ -997,6 +1014,7 @@ function createFakeEnv(params: {
         position: s.position ?? 'static',
         overflow: s.overflow ?? 'visible',
         overflowX: s.overflowX ?? s.overflow ?? 'visible',
+        overflowY: s.overflowY ?? s.overflow ?? 'visible',
         direction: s.direction ?? 'ltr',
         transform: s.transform ?? 'none',
         filter: s.filter ?? 'none',
@@ -1409,6 +1427,253 @@ describe('content overflow detection & highlighting', () => {
 
     expect(trappedFixed.getAttribute(OVERFLOW_ATTR)).toBeNull();
     expect(trappedFixedRead).toBe(false);
+  });
+
+  it('returns false, keeps isActive() false, injects no style, and reports count 0 when zero elements match', () => {
+    const hiddenWide = new FakeNode({
+      rect: { left: 0, right: 1400, top: 20, bottom: 60, width: 1400, height: 40 },
+      style: { visibility: 'hidden' },
+    });
+    const zeroOpacityWide = new FakeNode({
+      rect: { left: 0, right: 1300, top: 80, bottom: 120, width: 1300, height: 40 },
+      style: { opacity: '0' },
+    });
+    const contentsWide = new FakeNode({
+      rect: { left: 0, right: 1250, top: 140, bottom: 180, width: 1250, height: 40 },
+      style: { display: 'contents' },
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1400,
+      bodyChildren: [hiddenWide, zeroOpacityWide, contentsWide],
+    });
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win });
+
+    expect(highlighter.apply()).toBe(false);
+    expect(highlighter.isActive()).toBe(false);
+    expect(highlighter.getMatchCount()).toBe(0);
+    expect(env.doc.getElementById(OVERFLOW_STYLE_ID)).toBeNull();
+    expect(env.head.children).toHaveLength(0);
+    expect(hiddenWide.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('scrolls the first off-screen match with smooth behavior and skips scrolling when any match is visible', () => {
+    const firstOffscreen = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1200, bottom: 1260, width: 1250, height: 60 },
+    });
+    const secondOffscreen = new FakeNode({
+      rect: { left: 0, right: 1350, top: 1800, bottom: 1860, width: 1350, height: 60 },
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1350,
+      bodyChildren: [firstOffscreen, secondOffscreen],
+    });
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win });
+
+    expect(highlighter.toggle()).toBe(true);
+    expect(highlighter.getMatchCount()).toBe(2);
+    expect(firstOffscreen.scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(firstOffscreen.scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'smooth',
+      block: 'center',
+      inline: 'nearest',
+    });
+    expect(secondOffscreen.scrollIntoView).not.toHaveBeenCalled();
+
+    // Repeated apply() while active must not re-scroll
+    expect(highlighter.apply()).toBe(true);
+    expect(firstOffscreen.scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // When any match intersects the viewport, do not scroll
+    const offscreenFirst = new FakeNode({
+      rect: { left: 0, right: 1250, top: -300, bottom: -240, width: 1250, height: 60 },
+    });
+    const visibleSecond = new FakeNode({
+      rect: { left: 0, right: 1200, top: 200, bottom: 260, width: 1200, height: 60 },
+    });
+    const visibleEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [offscreenFirst, visibleSecond],
+    });
+    const visibleHighlighter = createOverflowHighlighter({ doc: visibleEnv.doc, win: visibleEnv.win });
+    expect(visibleHighlighter.toggle()).toBe(true);
+    expect(offscreenFirst.scrollIntoView).not.toHaveBeenCalled();
+    expect(visibleSecond.scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('uses instant scroll behavior under prefers-reduced-motion: reduce and falls back to auto on legacy TypeError', () => {
+    const offscreen = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1400, bottom: 1460, width: 1250, height: 60 },
+    });
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [offscreen],
+      prefersReducedMotion: true,
+    });
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win });
+
+    expect(highlighter.toggle()).toBe(true);
+    expect(offscreen.scrollIntoView).toHaveBeenCalledWith({
+      behavior: 'instant',
+      block: 'center',
+      inline: 'nearest',
+    });
+
+    // Legacy browser fallback when 'instant' throws TypeError
+    const legacyNode = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1400, bottom: 1460, width: 1250, height: 60 },
+    });
+    legacyNode.scrollIntoView.mockImplementationOnce(() => {
+      throw new TypeError("The provided value 'instant' is not a valid enum value of type ScrollBehavior.");
+    });
+    const legacyEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [legacyNode],
+      prefersReducedMotion: true,
+    });
+    const legacyHighlighter = createOverflowHighlighter({ doc: legacyEnv.doc, win: legacyEnv.win });
+    expect(legacyHighlighter.toggle()).toBe(true);
+    expect(legacyNode.scrollIntoView).toHaveBeenNthCalledWith(1, {
+      behavior: 'instant',
+      block: 'center',
+      inline: 'nearest',
+    });
+    expect(legacyNode.scrollIntoView).toHaveBeenNthCalledWith(2, {
+      behavior: 'auto',
+      block: 'center',
+      inline: 'nearest',
+    });
+  });
+
+  it('uses window.innerHeight over inflated documentElement.clientHeight, skips viewport-fixed scroll targets, and respects nested scroll containers', () => {
+    // 1. html { height: 3000px } inflates docEl.clientHeight above window.innerHeight (800)
+    const belowInnerHeight = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1000, bottom: 1060, width: 1250, height: 60 },
+    });
+    const tallHtmlEnv = createFakeEnv({
+      clientWidth: 1000,
+      clientHeight: 3000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [belowInnerHeight],
+    });
+    const tallHtmlHighlighter = createOverflowHighlighter({
+      doc: tallHtmlEnv.doc,
+      win: tallHtmlEnv.win,
+    });
+    expect(tallHtmlHighlighter.toggle()).toBe(true);
+    expect(belowInnerHeight.scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // 2. Viewport-fixed off-screen match is highlighted and counted, but skipped for scrollIntoView
+    const fixedOffscreen = new FakeNode({
+      rect: { left: 1050, right: 1250, top: 1000, bottom: 1060, width: 200, height: 60 },
+      style: { position: 'fixed' },
+    });
+    const fixedOnlyEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [fixedOffscreen],
+    });
+    const fixedOnlyHighlighter = createOverflowHighlighter({
+      doc: fixedOnlyEnv.doc,
+      win: fixedOnlyEnv.win,
+    });
+    expect(fixedOnlyHighlighter.toggle()).toBe(true);
+    expect(fixedOnlyHighlighter.getMatchCount()).toBe(1);
+    expect(fixedOffscreen.getAttribute(OVERFLOW_ATTR)).toBe('true');
+    expect(fixedOffscreen.scrollIntoView).not.toHaveBeenCalled();
+
+    // When a viewport-fixed match precedes a normal off-screen match, scroll the normal match
+    const fixedFirst = new FakeNode({
+      rect: { left: 1050, right: 1250, top: 1000, bottom: 1060, width: 200, height: 60 },
+      style: { position: 'fixed' },
+    });
+    const flowSecond = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1200, bottom: 1260, width: 1250, height: 60 },
+    });
+    const mixedEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [fixedFirst, flowSecond],
+    });
+    createOverflowHighlighter({ doc: mixedEnv.doc, win: mixedEnv.win }).toggle();
+    expect(fixedFirst.scrollIntoView).not.toHaveBeenCalled();
+    expect(flowSecond.scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // 3. Nested vertical scroll container clips child below its bottom (200px) even though top (350px) < innerHeight (800px)
+    const clippedInNestedScroll = new FakeNode({
+      rect: { left: 0, right: 1250, top: 350, bottom: 400, width: 1250, height: 50 },
+    });
+    const nestedScroller = new FakeNode({
+      rect: { left: 0, right: 1000, top: 0, bottom: 200, width: 1000, height: 200 },
+      style: { overflowX: 'visible', overflowY: 'auto' },
+      children: [clippedInNestedScroll],
+    });
+    const nestedEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [nestedScroller],
+    });
+    const nestedHighlighter = createOverflowHighlighter({
+      doc: nestedEnv.doc,
+      win: nestedEnv.win,
+    });
+    expect(nestedHighlighter.toggle()).toBe(true);
+    expect(nestedHighlighter.getMatchCount()).toBe(1);
+    expect(clippedInNestedScroll.scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('updates match count during scheduleSync and clears if matches drop to zero without scrolling', () => {
+    const visibleEl = new FakeNode({
+      rect: { left: 0, right: 1200, top: 100, bottom: 140, width: 1200, height: 40 },
+    });
+    const offscreenEl = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1500, bottom: 1540, width: 1250, height: 40 },
+    });
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [visibleEl, offscreenEl],
+    });
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win, debounceMs: 50 });
+
+    expect(highlighter.toggle()).toBe(true);
+    expect(highlighter.getMatchCount()).toBe(2);
+    expect(offscreenEl.scrollIntoView).not.toHaveBeenCalled();
+
+    visibleEl.rect = { left: 0, right: 900, top: 100, bottom: 140, width: 900, height: 40 };
+    highlighter.scheduleSync();
+    env.flushTimers();
+    env.flushRafs();
+
+    expect(highlighter.isActive()).toBe(true);
+    expect(highlighter.getMatchCount()).toBe(1);
+    expect(offscreenEl.scrollIntoView).not.toHaveBeenCalled();
+
+    offscreenEl.computedStyle = { visibility: 'hidden' };
+    highlighter.scheduleSync();
+    env.flushTimers();
+    env.flushRafs();
+
+    expect(highlighter.isActive()).toBe(false);
+    expect(highlighter.getMatchCount()).toBe(0);
+    expect(env.doc.getElementById(OVERFLOW_STYLE_ID)).toBeNull();
+    expect(offscreenEl.scrollIntoView).not.toHaveBeenCalled();
   });
 });
 
