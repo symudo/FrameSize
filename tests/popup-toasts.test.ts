@@ -201,7 +201,7 @@ describe('popup toolbar error toasts', () => {
     return { getEl, sendMessage };
   }
 
-  it('falls back to localized generic error toast for btn-center on raw { ok: false, error } without errorCode and auto-hides after 1800ms', async () => {
+  it('shows error toast for btn-center on { ok: false, error } and auto-hides after 1800ms', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { getEl, sendMessage } = await initPopupForToastTest(async (message) => {
       if (message.type === 'CENTER_WINDOW') {
@@ -216,7 +216,7 @@ describe('popup toolbar error toasts', () => {
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'CENTER_WINDOW', windowId: 7 })
     );
-    expect(getEl('toast').textContent).toBe('Operation failed');
+    expect(getEl('toast').textContent).toBe('Center failed');
     expect(getEl('toast').classList.contains('show')).toBe(true);
     expect(consoleErrorSpy).toHaveBeenCalledWith('[FrameSize]', expect.any(Error));
 
@@ -273,7 +273,7 @@ describe('popup toolbar error toasts', () => {
     expect(getEl('toast').classList.contains('show')).toBe(false);
   });
 
-  it('falls back to localized generic error toast on non-Error rejections for zoom-pill while logging raw value', async () => {
+  it('formats non-Error rejections with String(err) for zoom-pill', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { getEl, sendMessage } = await initPopupForToastTest(async (message) => {
       if (message.type === 'RESET_ZOOM') {
@@ -288,7 +288,7 @@ describe('popup toolbar error toasts', () => {
     expect(sendMessage).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'RESET_ZOOM', windowId: 7 })
     );
-    expect(getEl('toast').textContent).toBe('Operation failed');
+    expect(getEl('toast').textContent).toBe('Zoom locked');
     expect(getEl('toast').classList.contains('show')).toBe(true);
     expect(consoleErrorSpy).toHaveBeenCalledWith('[FrameSize]', 'Zoom locked');
 
@@ -319,7 +319,7 @@ describe('popup toolbar error toasts', () => {
     expect(getEl('toast').classList.contains('show')).toBe(false);
   });
 
-  it('localizes structured background error codes and unexpected error fallbacks in Chinese', async () => {
+  it('localizes known error codes in Chinese, passes through unknown errors, and localizes empty error fallback', async () => {
     const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { getEl } = await initPopupForToastTest(async (message) => {
       if (message.type === 'CENTER_WINDOW') {
@@ -333,6 +333,9 @@ describe('popup toolbar error toasts', () => {
       }
       if (message.type === 'UNDO_RESIZE') {
         return { ok: false, error: 'Raw browser runtime failure' };
+      }
+      if (message.type === 'RESET_ZOOM') {
+        throw new Error('');
       }
       return { ok: true };
     }, 'zh');
@@ -351,8 +354,12 @@ describe('popup toolbar error toasts', () => {
 
     getEl('btn-undo').click();
     await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('Raw browser runtime failure');
+
+    getEl('zoom-pill').click();
+    await flushMicrotasks();
     expect(getEl('toast').textContent).toBe('操作失败');
-    expect(consoleErrorSpy).toHaveBeenCalledTimes(4);
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(5);
   });
 
   it('localizes structured background error codes in English', async () => {

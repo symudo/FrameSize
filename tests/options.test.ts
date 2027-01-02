@@ -1078,5 +1078,34 @@ describe('options page shortcut conflict UX', () => {
     expect(enRows[0].querySelector('.row-sub')?.children[0]?.textContent).toBe('390 × Auto');
     expect(enRows[1].querySelector('.badge')?.textContent).toBe('Window');
     expect(enRows[1].querySelector('.row-sub')?.children[0]?.textContent).toBe('Auto × 900');
+
+    // Switch back to ZH and save a new blank-title preset with Auto height:
+    // persisted preset.title must remain canonical '412 × Auto' while display updates with language
+    langSelect.value = 'zh';
+    await langSelect.dispatchEvent('change');
+    await flushAsync();
+
+    h.getEl('f-title').value = '';
+    h.getEl('f-width').value = '412';
+    h.getEl('f-height').value = '';
+    h.getEl('f-target').value = 'viewport';
+    h.getEl('f-alignment').value = 'center';
+    h.getEl('f-shortcut').value = '';
+    await h.getEl('preset-form').dispatchEvent('submit');
+    await flushAsync();
+
+    const storedPresets = h.localStore[STORAGE_KEYS.PRESETS] as Array<{ title: string }>;
+    expect(storedPresets[2].title).toBe('412 × Auto');
+    expect(h.getEl('preset-table').children[2].querySelector('.row-title')?.textContent).toBe(
+      '412 × 自动'
+    );
+
+    langSelect.value = 'en';
+    await langSelect.dispatchEvent('change');
+    await flushAsync();
+
+    expect(h.getEl('preset-table').children[2].querySelector('.row-title')?.textContent).toBe(
+      '412 × Auto'
+    );
   });
 });

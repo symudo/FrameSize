@@ -29,6 +29,7 @@ import {
 } from './modalFocus';
 import {
   formatPresetDimensions,
+  formatPresetDisplayTitle,
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
@@ -749,7 +750,7 @@ function renderPresetTable(): void {
 
     const title = document.createElement('div');
     title.className = 'row-title';
-    title.textContent = preset.title;
+    title.textContent = formatPresetDisplayTitle(preset, t('auto'));
 
     const sub = document.createElement('div');
     sub.className = 'row-sub';
@@ -1199,7 +1200,7 @@ function bindEvents(): void {
 
     const item: Preset = {
       id: editingPresetId ?? generatePresetId(),
-      title: title || formatPresetDimensions(width, height, t('auto')),
+      title: title || formatPresetDimensions(width, height),
       width,
       height,
       target: $<HTMLSelectElement>('f-target').value as ResizeTarget,

@@ -11,15 +11,17 @@ import {
 } from '../shared/theme';
 import {
   formatPresetDimensions,
+  formatPresetDisplayTitle,
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
 import { loadAppData, mutatePresets, mutateSettings } from '../shared/storage';
 import {
+  areBrowserCommandsEqual,
   DEFAULT_BROWSER_COMMANDS,
   diagnosePresetShortcuts,
   formatShortcutDiagnosticTooltip,
-  loadBrowserCommandShortcuts,
+  loadBrowserCommandShortcutsWithStatus,
   type BrowserCommandShortcut,
 } from '../shared/shortcuts';
 import type {
@@ -45,6 +47,8 @@ let bannerTextEl: HTMLSpanElement | null = null;
 let bannerActionBtn: HTMLButtonElement | null = null;
 let bannerActionHandler: (() => void) | null = null;
 let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
+let hasLiveBrowserCommands = false;
+let isRefreshingCommands = false;
 let t: (key: I18nKey) => string = createTranslator('auto');
 let currentEffectiveTheme: EffectiveTheme = 'light';
 
@@ -100,7 +104,8 @@ function showErrorToast(err: unknown): void {
     showToast(t(ERROR_CODE_I18N_KEY[err.code]));
     return;
   }
-  showToast(t('errorOperationFailed'));
+  const msg = err instanceof Error ? err.message : String(err);
+  showToast(msg || t('errorOperationFailed'));
 }
 
 async function sendBg<T>(message: RuntimeMessage): Promise<T> {
@@ -444,10 +449,11 @@ function renderPresets(): void {
     iconWrap.className = 'preset-icon';
     setIconContent(iconWrap, createDeviceIcon(preset.icon));
 
+    const displayTitle = formatPresetDisplayTitle(preset, t('auto'));
     const title = document.createElement('span');
     title.className = 'preset-title';
-    title.textContent = preset.title;
-    title.title = preset.title;
+    title.textContent = displayTitle;
+    title.title = displayTitle;
 
     const right = document.createElement('span');
     right.className = 'preset-right';
@@ -496,7 +502,7 @@ function renderPresets(): void {
     popBtn.className = 'popout-btn';
     popBtn.dataset.presetId = preset.id;
     popBtn.dataset.action = 'popout';
-    setAccessibleButtonLabel(popBtn, `${t('popOutTitle')}: ${preset.title}`);
+    setAccessibleButtonLabel(popBtn, `${t('popOutTitle')}: ${displayTitle}`);
     setIconContent(popBtn, createUiIcon('popOut'));
     popBtn.addEventListener('click', () => {
       void applyPreset(preset.id, true);
@@ -563,7 +569,7 @@ async function saveNewPreset(
 ): Promise<void> {
   const newPreset: Preset = {
     id: generatePresetId(),
-    title: formatPresetDimensions(width, height, t('auto')),
+    title: formatPresetDimensions(width, height),
     width,
     height,
     target,
@@ -587,6 +593,9 @@ async function saveNewPreset(
 
 function formatToolbarTooltip(labelKey: I18nKey, commandName: string): string {
   const baseLabel = t(labelKey);
+  if (!hasLiveBrowserCommands) {
+    return baseLabel;
+  }
   const shortcut = browserCommands.find((cmd) => cmd.name === commandName)?.shortcut?.trim();
   if (!shortcut) {
     return baseLabel;
@@ -594,6 +603,41 @@ function formatToolbarTooltip(labelKey: I18nKey, commandName: string): string {
   return t('toolbarShortcutTemplate')
     .replace('{label}', baseLabel)
     .replace('{shortcut}', shortcut);
+}
+
+function updateToolbarTooltips(): void {
+  setAccessibleButtonLabel(
+    $<HTMLButtonElement>('btn-center'),
+    formatToolbarTooltip('centerTitle', 'center-window')
+  );
+  setAccessibleButtonLabel(
+    $<HTMLButtonElement>('btn-rotate'),
+    formatToolbarTooltip('rotateTitle', 'rotate-window')
+  );
+  setAccessibleButtonLabel(
+    $<HTMLButtonElement>('btn-undo'),
+    formatToolbarTooltip('undoTitle', 'undo-resize')
+  );
+}
+
+async function refreshBrowserCommands(): Promise<void> {
+  if (isRefreshingCommands) return;
+  isRefreshingCommands = true;
+  try {
+    const latest = await loadBrowserCommandShortcutsWithStatus();
+    if (
+      latest.isLive === hasLiveBrowserCommands &&
+      areBrowserCommandsEqual(browserCommands, latest.commands)
+    ) {
+      return;
+    }
+    browserCommands = latest.commands;
+    hasLiveBrowserCommands = latest.isLive;
+    updateToolbarTooltips();
+    renderPresets();
+  } finally {
+    isRefreshingCommands = false;
+  }
 }
 
 function syncThemeUI(): void {
@@ -626,15 +670,14 @@ function applyStaticLabels(): void {
 
   const btnCenter = $<HTMLButtonElement>('btn-center');
   setIconContent(btnCenter, createUiIcon('center'));
-  setAccessibleButtonLabel(btnCenter, formatToolbarTooltip('centerTitle', 'center-window'));
 
   const btnRotate = $<HTMLButtonElement>('btn-rotate');
   setIconContent(btnRotate, createUiIcon('rotate'));
-  setAccessibleButtonLabel(btnRotate, formatToolbarTooltip('rotateTitle', 'rotate-window'));
 
   const btnUndo = $<HTMLButtonElement>('btn-undo');
   setIconContent(btnUndo, createUiIcon('undo'));
-  setAccessibleButtonLabel(btnUndo, formatToolbarTooltip('undoTitle', 'undo-resize'));
+
+  updateToolbarTooltips();
 
   const btnMax = $<HTMLButtonElement>('btn-maximize');
   setIconContent(btnMax, createUiIcon('maximize'));
@@ -862,19 +905,33 @@ function bindEvents(): void {
 
 export async function init(): Promise<void> {
   const appDataPromise = loadAppData();
-  const commandsPromise = loadBrowserCommandShortcuts();
+  const commandsPromise = loadBrowserCommandShortcutsWithStatus();
   const dimsPromise = fetchCurrentDimensions().catch(() => null);
 
-  const [data, commands] = await Promise.all([appDataPromise, commandsPromise]);
+  const [data, commandResult] = await Promise.all([appDataPromise, commandsPromise]);
   presets = data.presets;
   settings = data.settings;
-  browserCommands = commands;
+  browserCommands = commandResult.commands;
+  hasLiveBrowserCommands = commandResult.isLive;
   t = createTranslator(settings.language);
   applyDocumentLanguage(settings.language);
 
   applyStaticLabels();
   bindEvents();
   renderPresets();
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', () => {
+      void refreshBrowserCommands();
+    });
+  }
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void refreshBrowserCommands();
+      }
+    });
+  }
 
   watchSystemTheme(
     () => settings?.theme ?? 'system',

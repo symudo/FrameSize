@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MIN_WINDOW_SIZE } from '../src/shared/geometry';
 import {
   formatPresetDimensions,
+  formatPresetDisplayTitle,
   generatePresetId,
   parseDimensionInputs,
 } from '../src/shared/presets';
@@ -24,6 +25,18 @@ describe('presets helpers', () => {
     expect(formatPresetDimensions(390, null, '自动')).toBe('390 × 自动');
     expect(formatPresetDimensions(null, 844, '自动')).toBe('自动 × 844');
     expect(formatPresetDimensions(null, null, '自动')).toBe('自动 × 自动');
+  });
+
+  it('localizes canonical auto-generated preset titles while preserving custom titles', () => {
+    expect(
+      formatPresetDisplayTitle({ title: '390 × Auto', width: 390, height: null }, '自动')
+    ).toBe('390 × 自动');
+    expect(
+      formatPresetDisplayTitle({ title: 'Auto × 900', width: null, height: 900 }, '自动')
+    ).toBe('自动 × 900');
+    expect(
+      formatPresetDisplayTitle({ title: 'Mobile Auto', width: 390, height: null }, '自动')
+    ).toBe('Mobile Auto');
   });
 
   it('parses and validates dimension inputs against MIN_WINDOW_SIZE', () => {
