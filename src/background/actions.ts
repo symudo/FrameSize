@@ -4,6 +4,7 @@ import { isInjectableWebUrl } from '../shared/pageStatus';
 import { loadAppData, loadSettings } from '../shared/storage';
 import type { CurrentDimensions, Preset, ScreenWorkArea, Settings } from '../shared/types';
 import { finalizeCurrentDimensions, getCurrentDimensions } from './dimensions';
+import { BackgroundError } from './errors';
 import { applyResize, type PreloadedResizeContext } from './resizeEngine';
 import {
   clearAutoZoomOriginIfMatches,
@@ -30,7 +31,7 @@ export async function rotateCurrentWindow(
 ): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
 
   const [metrics, zoom, sysArea, sessionState, settings] = await Promise.all([
@@ -87,7 +88,7 @@ export async function centerCurrentWindow(
 ): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
   const [metrics, zoom] = await Promise.all([queryTabMetrics(tab?.id), getTabZoom(tab?.id)]);
   const workArea = await resolveWorkArea(win, hintScreen, metrics?.screen, zoom);
@@ -221,7 +222,7 @@ export async function reloadActiveTab(
 export async function undoResize(windowId?: number): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
   const snapshot = await popUndoSnapshot(win.id);
   if (!snapshot) {
@@ -254,7 +255,9 @@ export async function undoResize(windowId?: number): Promise<CurrentDimensions> 
 
 export async function maximizeWindow(windowId?: number): Promise<CurrentDimensions> {
   const { win } = await resolveActiveWindowAndTab(windowId);
-  if (win.id === undefined) throw new Error('No active browser window');
+  if (win.id === undefined) {
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
+  }
   await pushUndoSnapshot(win);
   const nextState: chrome.windows.windowStateEnum =
     win.state === 'maximized' ? 'normal' : 'maximized';
@@ -296,7 +299,7 @@ export async function applyPresetById(
   const { presets, settings } = await loadAppData();
   const preset = presets.find((p) => p.id === presetId);
   if (!preset) {
-    throw new Error(`Preset not found: ${presetId}`);
+    throw new BackgroundError('PRESET_NOT_FOUND', `Preset not found: ${presetId}`);
   }
   return applyPreset(preset, { screen, popOut, windowId, settings });
 }

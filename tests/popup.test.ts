@@ -1131,11 +1131,20 @@ function makeDims(overrides: Partial<CurrentDimensions> = {}): CurrentDimensions
 }
 
 async function setupPopupHarness(
-  sendMessageImpl: (msg: unknown) => Promise<unknown>
+  sendMessageImpl: (msg: unknown) => Promise<unknown>,
+  opts: {
+    language?: 'auto' | 'en' | 'zh';
+    presets?: Preset[];
+    commands?: chrome.commands.Command[];
+    commandsGetAll?: () => Promise<chrome.commands.Command[]>;
+  } = {}
 ): Promise<{
   getEl: (id: string) => FakeElement;
   sendMessage: ReturnType<typeof vi.fn>;
   windowsGetCurrent: ReturnType<typeof vi.fn>;
+  docState: { visibilityState: string };
+  triggerWindowEvent: (type: string) => Promise<void>;
+  triggerDocumentEvent: (type: string) => Promise<void>;
 }> {
   const elements = new Map<string, FakeElement>();
   const getEl = (id: string) => {
@@ -1144,11 +1153,18 @@ async function setupPopupHarness(
     }
     return elements.get(id)!;
   };
+  const windowListeners = new Map<string, Array<() => unknown>>();
+  const documentListeners = new Map<string, Array<() => unknown>>();
+  const docState = { visibilityState: 'visible' };
 
   const localGet = vi.fn().mockResolvedValue({
     [STORAGE_KEYS.SYNC_PREF]: false,
-    [STORAGE_KEYS.PRESETS]: [],
-    [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, language: 'en' },
+    [STORAGE_KEYS.PRESETS]: opts.presets ?? [],
+    [STORAGE_KEYS.SETTINGS]: {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      language: opts.language ?? 'en',
+    },
   });
   const windowsGetCurrent = vi.fn().mockResolvedValue({ id: 7 });
   const sendMessage = vi.fn().mockImplementation(sendMessageImpl);
@@ -1171,6 +1187,11 @@ async function setupPopupHarness(
       sendMessage,
       openOptionsPage: vi.fn(),
     },
+    ...(opts.commandsGetAll !== undefined
+      ? { commands: { getAll: vi.fn().mockImplementation(opts.commandsGetAll) } }
+      : opts.commands !== undefined
+        ? { commands: { getAll: vi.fn().mockResolvedValue(opts.commands) } }
+        : {}),
   };
   g.window = {
     screen: {
@@ -1185,13 +1206,25 @@ async function setupPopupHarness(
     close: vi.fn(),
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    addEventListener: vi.fn((type: string, fn: () => unknown) => {
+      const list = windowListeners.get(type) ?? [];
+      list.push(fn);
+      windowListeners.set(type, list);
+    }),
   };
   g.document = {
     documentElement: { lang: '' },
+    get visibilityState() {
+      return docState.visibilityState;
+    },
     getElementById: vi.fn(() => null),
     createElement: vi.fn((tag: string) => createFakeElement(tag)),
     createElementNS: vi.fn((_ns: string, tag: string) => createFakeElement(tag)),
-    addEventListener: vi.fn(),
+    addEventListener: vi.fn((type: string, fn: () => unknown) => {
+      const list = documentListeners.get(type) ?? [];
+      list.push(fn);
+      documentListeners.set(type, list);
+    }),
     querySelectorAll: vi.fn(() => []),
     activeElement: null,
   };
@@ -1203,7 +1236,22 @@ async function setupPopupHarness(
   );
 
   await init();
-  return { getEl, sendMessage, windowsGetCurrent };
+  return {
+    getEl,
+    sendMessage,
+    windowsGetCurrent,
+    docState,
+    triggerWindowEvent: async (type: string) => {
+      for (const fn of windowListeners.get(type) ?? []) {
+        await fn();
+      }
+    },
+    triggerDocumentEvent: async (type: string) => {
+      for (const fn of documentListeners.get(type) ?? []) {
+        await fn();
+      }
+    },
+  };
 }
 
 describe('popup toolbar actions and retry banner', () => {
@@ -1377,6 +1425,130 @@ describe('popup toolbar actions and retry banner', () => {
       screen: expectedScreen,
       windowId: 7,
     });
+  });
+
+  it('binds live custom and unbound browser command shortcuts in toolbar tooltips (EN and ZH)', async () => {
+    const enHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'en',
+        commands: [
+          { name: 'center-window', shortcut: 'Ctrl+Shift+C' },
+          { name: 'rotate-window', shortcut: '' },
+          { name: 'undo-resize', shortcut: 'Alt+Z' },
+        ],
+      }
+    );
+
+    expect(enHarness.getEl('btn-center').title).toBe(
+      'Center current window on screen (Ctrl+Shift+C)'
+    );
+    expect(enHarness.getEl('btn-center').getAttribute('aria-label')).toBe(
+      'Center current window on screen (Ctrl+Shift+C)'
+    );
+    expect(enHarness.getEl('btn-rotate').title).toBe('Swap width & height');
+    expect(enHarness.getEl('btn-rotate').getAttribute('aria-label')).toBe('Swap width & height');
+    expect(enHarness.getEl('btn-undo').title).toBe('Restore previous window size (Alt+Z)');
+
+    const zhHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'zh',
+        presets: [
+          {
+            id: 'p-auto',
+            title: 'Responsive',
+            width: 390,
+            height: null,
+            target: 'viewport',
+            icon: 'mobile',
+            alignment: 'center',
+          },
+        ],
+        commands: [
+          { name: 'center-window', shortcut: '' },
+          { name: 'rotate-window', shortcut: 'Ctrl+Shift+R' },
+        ],
+      }
+    );
+
+    expect(zhHarness.getEl('btn-center').title).toBe('将当前窗口居中到屏幕');
+    expect(zhHarness.getEl('btn-rotate').title).toBe('交换宽高（Ctrl+Shift+R）');
+    expect(zhHarness.getEl('btn-undo').title).toBe('恢复上一次窗口尺寸');
+
+    const dimsEl = zhHarness.getEl('preset-list').querySelector('.preset-dims');
+    expect(dimsEl?.textContent).toBe('390 × 自动');
+  });
+
+  it('omits unverified default shortcuts from toolbar tooltips when commands.getAll is missing or throws', async () => {
+    const missingApiHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      { language: 'en' }
+    );
+    expect(missingApiHarness.getEl('btn-center').title).toBe('Center current window on screen');
+    expect(missingApiHarness.getEl('btn-rotate').title).toBe('Swap width & height');
+    expect(missingApiHarness.getEl('btn-undo').title).toBe('Restore previous window size');
+
+    const failingApiHarness = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'zh',
+        commandsGetAll: async () => {
+          throw new Error('commands unavailable');
+        },
+      }
+    );
+    expect(failingApiHarness.getEl('btn-center').title).toBe('将当前窗口居中到屏幕');
+    expect(failingApiHarness.getEl('btn-rotate').title).toBe('交换宽高');
+    expect(failingApiHarness.getEl('btn-undo').title).toBe('恢复上一次窗口尺寸');
+  });
+
+  it('refreshes toolbar shortcut tooltips on window focus and document visibilitychange', async () => {
+    let liveCommands: chrome.commands.Command[] = [
+      { name: 'center-window', shortcut: 'Alt+Shift+C' },
+      { name: 'rotate-window', shortcut: 'Alt+Shift+R' },
+      { name: 'undo-resize', shortcut: '' },
+    ];
+    const h = await setupPopupHarness(
+      async () => ({ ok: true, data: makeDims() }),
+      {
+        language: 'en',
+        commandsGetAll: async () => liveCommands,
+      }
+    );
+
+    expect(h.getEl('btn-center').title).toBe('Center current window on screen (Alt+Shift+C)');
+    expect(h.getEl('btn-rotate').title).toBe('Swap width & height (Alt+Shift+R)');
+    expect(h.getEl('btn-undo').title).toBe('Restore previous window size');
+
+    // User changes shortcuts and returns via window focus
+    liveCommands = [
+      { name: 'center-window', shortcut: '' },
+      { name: 'rotate-window', shortcut: 'Ctrl+Shift+R' },
+      { name: 'undo-resize', shortcut: 'Ctrl+Shift+Z' },
+    ];
+    await h.triggerWindowEvent('focus');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(h.getEl('btn-center').title).toBe('Center current window on screen');
+    expect(h.getEl('btn-rotate').title).toBe('Swap width & height (Ctrl+Shift+R)');
+    expect(h.getEl('btn-undo').title).toBe('Restore previous window size (Ctrl+Shift+Z)');
+
+    // User changes shortcuts again and switches back via visibilitychange
+    liveCommands = [
+      { name: 'center-window', shortcut: 'Ctrl+Alt+C' },
+      { name: 'rotate-window', shortcut: '' },
+      { name: 'undo-resize', shortcut: '' },
+    ];
+    h.docState.visibilityState = 'visible';
+    await h.triggerDocumentEvent('visibilitychange');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(h.getEl('btn-center').title).toBe('Center current window on screen (Ctrl+Alt+C)');
+    expect(h.getEl('btn-rotate').title).toBe('Swap width & height');
+    expect(h.getEl('btn-undo').title).toBe('Restore previous window size');
   });
 });
 

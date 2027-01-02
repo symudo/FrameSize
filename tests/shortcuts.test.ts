@@ -8,6 +8,7 @@ import {
   formatShortcutDiagnosticTooltip,
   getShortcutKey,
   loadBrowserCommandShortcuts,
+  loadBrowserCommandShortcutsWithStatus,
 } from '../src/shared/shortcuts';
 import type { Preset } from '../src/shared/types';
 
@@ -204,6 +205,26 @@ describe('shared shortcut diagnostics', () => {
       getAll: vi.fn().mockRejectedValue(new Error('not supported')),
     });
     expect(fallbackOnError).toEqual(DEFAULT_BROWSER_COMMANDS);
+
+    const liveStatus = await loadBrowserCommandShortcutsWithStatus({
+      getAll: vi.fn().mockResolvedValue([
+        { name: 'center-window', shortcut: 'Ctrl+Shift+C' },
+      ]),
+    });
+    expect(liveStatus).toEqual({
+      commands: [{ name: 'center-window', description: undefined, shortcut: 'Ctrl+Shift+C' }],
+      isLive: true,
+    });
+
+    const unavailableStatus = await loadBrowserCommandShortcutsWithStatus(undefined);
+    expect(unavailableStatus.isLive).toBe(false);
+    expect(unavailableStatus.commands).toEqual(DEFAULT_BROWSER_COMMANDS);
+
+    const errorStatus = await loadBrowserCommandShortcutsWithStatus({
+      getAll: vi.fn().mockRejectedValue(new Error('not supported')),
+    });
+    expect(errorStatus.isLive).toBe(false);
+    expect(errorStatus.commands).toEqual(DEFAULT_BROWSER_COMMANDS);
   });
 
   it('loads macOS Chromium glyph commands and Firefox macOS alias commands and detects conflicts', async () => {

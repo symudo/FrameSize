@@ -12,6 +12,7 @@ import {
 } from '../shared/theme';
 import { reorderItems } from '../shared/reorder';
 import {
+  areBrowserCommandsEqual,
   countShortcutConflicts,
   DEFAULT_BROWSER_COMMANDS,
   diagnosePresetShortcuts,
@@ -29,6 +30,7 @@ import {
 } from './modalFocus';
 import {
   formatPresetDimensions,
+  formatPresetDisplayTitle,
   generatePresetId,
   parseDimensionInputs,
 } from '../shared/presets';
@@ -168,6 +170,7 @@ function populateSelect(
 
 function renderI18n(): void {
   applyDocumentLanguage(settings.language);
+  document.title = t('optionsPageTitle');
   setIconContent($<HTMLSpanElement>('brand-icon'), createUiIcon('logo'));
   const ver = ext.runtime?.getManifest?.()?.version;
   if (ver) {
@@ -757,18 +760,18 @@ function renderPresetTable(): void {
 
     const title = document.createElement('div');
     title.className = 'row-title';
-    title.textContent = preset.title;
+    title.textContent = formatPresetDisplayTitle(preset, t('auto'));
 
     const sub = document.createElement('div');
     sub.className = 'row-sub';
 
     const dims = document.createElement('span');
-    dims.textContent = formatPresetDimensions(preset.width, preset.height);
+    dims.textContent = formatPresetDimensions(preset.width, preset.height, t('auto'));
     sub.appendChild(dims);
 
     const badge = document.createElement('span');
     badge.className = `badge ${preset.target === 'viewport' ? 'badge-vp' : 'badge-win'}`;
-    badge.textContent = preset.target === 'viewport' ? 'Viewport' : 'Window';
+    badge.textContent = preset.target === 'viewport' ? t('currentViewport') : t('currentWindow');
     sub.appendChild(badge);
 
     const align = document.createElement('span');
@@ -874,23 +877,6 @@ function renderPresetTable(): void {
     li.append(grip, icon, main, actions);
     list.appendChild(li);
   }
-}
-
-function areBrowserCommandsEqual(
-  a: readonly BrowserCommandShortcut[],
-  b: readonly BrowserCommandShortcut[]
-): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (
-      a[i].name !== b[i].name ||
-      a[i].shortcut !== b[i].shortcut ||
-      a[i].description !== b[i].description
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 async function refreshBrowserCommands(): Promise<void> {

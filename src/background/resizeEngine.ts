@@ -18,6 +18,7 @@ import type {
   ViewportMetrics,
 } from '../shared/types';
 import { getCurrentDimensions } from './dimensions';
+import { BackgroundError } from './errors';
 import {
   appendUndoSnapshotToStack,
   autoZoomTabKey,
@@ -76,7 +77,7 @@ async function loadResizeContext(
     ? { win: preloaded.win, tab: preloaded.tab }
     : await resolveActiveWindowAndTab(payload.windowId);
   if (win.id === undefined) {
-    throw new Error('No active browser window');
+    throw new BackgroundError('NO_ACTIVE_WINDOW', 'No active browser window');
   }
 
   const [metrics, zoom, sysArea, sessionState, settings] = preloaded

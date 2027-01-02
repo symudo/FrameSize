@@ -45,11 +45,10 @@ function matchesSelector(el: FakeElement, selector: string): boolean {
   if (actionMatch) {
     return el.tagName === 'BUTTON' && el.dataset.action === actionMatch[1];
   }
-  if (selector === '.drag-over') {
-    return el.classList.contains('drag-over');
-  }
-  if (selector === '.preset-row') {
-    return el.className.split(/\s+/).includes('preset-row');
+  const singleClassMatch = selector.match(/^\.([A-Za-z0-9_-]+)$/);
+  if (singleClassMatch) {
+    const cls = singleClassMatch[1];
+    return el.classList.contains(cls) || el.className.split(/\s+/).includes(cls);
   }
   const iconMatch = selector.match(/^\.icon-opt\[data-icon="([^"]+)"\]$/);
   if (iconMatch) {

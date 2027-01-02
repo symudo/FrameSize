@@ -827,6 +827,38 @@ describe('background IPC deduplication and parallelization', () => {
     expect(dims.horizontalOverflowPx).toBe(0);
     expect(dims.overflowHighlightActive).toBe(false);
   });
+
+  it('returns structured errorCode in runtime.onMessage error responses for known errors', async () => {
+    const env = createMockChromeEnv({
+      window: { id: undefined },
+    });
+    vi.resetModules();
+    await import('../src/background/index');
+
+    const listener = env.getMessageListener()!;
+
+    const noWinRes = await new Promise<Record<string, unknown>>((resolve) => {
+      listener({ type: 'CENTER_WINDOW' }, {}, (res) => resolve(res as Record<string, unknown>));
+    });
+    expect(noWinRes).toEqual({
+      ok: false,
+      error: 'No active browser window',
+      errorCode: 'NO_ACTIVE_WINDOW',
+    });
+
+    const missingPresetRes = await new Promise<Record<string, unknown>>((resolve) => {
+      listener(
+        { type: 'APPLY_PRESET', presetId: 'does-not-exist' } as unknown as { type: string },
+        {},
+        (res) => resolve(res as Record<string, unknown>)
+      );
+    });
+    expect(missingPresetRes).toEqual({
+      ok: false,
+      error: 'Preset not found: does-not-exist',
+      errorCode: 'PRESET_NOT_FOUND',
+    });
+  });
 });
 
 const MULTI_WINDOW_PRESETS: Preset[] = [

@@ -92,7 +92,8 @@ describe('popup toolbar error toasts', () => {
   });
 
   async function initPopupForToastTest(
-    sendMessageImpl: (message: { type: string }) => Promise<unknown>
+    sendMessageImpl: (message: { type: string }) => Promise<unknown>,
+    language: 'auto' | 'en' | 'zh' = 'en'
   ) {
     vi.useFakeTimers();
     const elements = new Map<string, ReturnType<typeof createFakeElement>>();
@@ -135,7 +136,7 @@ describe('popup toolbar error toasts', () => {
           alignment: 'center',
         },
       ],
-      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, language },
     });
     const windowsGetCurrent = vi.fn().mockResolvedValue({ id: 7 });
     const sendMessage = vi.fn().mockImplementation((message: { type: string }) => {
@@ -316,5 +317,69 @@ describe('popup toolbar error toasts', () => {
 
     vi.advanceTimersByTime(1800);
     expect(getEl('toast').classList.contains('show')).toBe(false);
+  });
+
+  it('localizes known error codes in Chinese, passes through unknown errors, and localizes empty error fallback', async () => {
+    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { getEl } = await initPopupForToastTest(async (message) => {
+      if (message.type === 'CENTER_WINDOW') {
+        return { ok: false, errorCode: 'NO_ACTIVE_WINDOW', error: 'No active browser window' };
+      }
+      if (message.type === 'ROTATE_WINDOW') {
+        return { ok: false, errorCode: 'PRESET_NOT_FOUND', error: 'Preset not found: p1' };
+      }
+      if (message.type === 'MAXIMIZE_WINDOW') {
+        return { ok: false };
+      }
+      if (message.type === 'UNDO_RESIZE') {
+        return { ok: false, error: 'Raw browser runtime failure' };
+      }
+      if (message.type === 'RESET_ZOOM') {
+        throw new Error('');
+      }
+      return { ok: true };
+    }, 'zh');
+
+    getEl('btn-center').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('未找到活动浏览器窗口');
+
+    getEl('btn-rotate').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('未找到对应的尺寸预设');
+
+    getEl('btn-maximize').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('后台服务发生错误');
+
+    getEl('btn-undo').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('Raw browser runtime failure');
+
+    getEl('zoom-pill').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('操作失败');
+    expect(consoleErrorSpy).toHaveBeenCalledTimes(5);
+  });
+
+  it('localizes structured background error codes in English', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { getEl } = await initPopupForToastTest(async (message) => {
+      if (message.type === 'CENTER_WINDOW') {
+        return { ok: false, errorCode: 'NO_ACTIVE_WINDOW', error: 'No active browser window' };
+      }
+      if (message.type === 'ROTATE_WINDOW') {
+        return { ok: false, errorCode: 'PRESET_NOT_FOUND', error: 'Preset not found: p1' };
+      }
+      return { ok: true };
+    }, 'en');
+
+    getEl('btn-center').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('No active browser window');
+
+    getEl('btn-rotate').click();
+    await flushMicrotasks();
+    expect(getEl('toast').textContent).toBe('Preset not found');
   });
 });

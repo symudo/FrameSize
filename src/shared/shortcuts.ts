@@ -63,21 +63,53 @@ interface CommandsApiLike {
   getAll?: () => Promise<chrome.commands.Command[]>;
 }
 
+export interface LoadBrowserCommandsResult {
+  commands: BrowserCommandShortcut[];
+  isLive: boolean;
+}
+
+/**
+ * Compares two browser command shortcut lists for structural equality.
+ */
+export function areBrowserCommandsEqual(
+  a: readonly BrowserCommandShortcut[],
+  b: readonly BrowserCommandShortcut[]
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (
+      a[i].name !== b[i].name ||
+      a[i].shortcut !== b[i].shortcut ||
+      a[i].description !== b[i].description
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Queries live extension commands through ext.commands.getAll() when available,
- * falling back to DEFAULT_BROWSER_COMMANDS if the API is unavailable or throws.
+ * reporting whether the result came from the live browser API (`isLive: true`)
+ * or fell back to DEFAULT_BROWSER_COMMANDS (`isLive: false`).
  */
-export async function loadBrowserCommandShortcuts(
+export async function loadBrowserCommandShortcutsWithStatus(
   commandsApi: CommandsApiLike | undefined = ext?.commands
-): Promise<BrowserCommandShortcut[]> {
+): Promise<LoadBrowserCommandsResult> {
   if (typeof commandsApi?.getAll !== 'function') {
-    return DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
+    return {
+      commands: DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd })),
+      isLive: false,
+    };
   }
 
   try {
     const rawCommands = await commandsApi.getAll();
     if (!Array.isArray(rawCommands)) {
-      return DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
+      return {
+        commands: DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd })),
+        isLive: false,
+      };
     }
 
     const active: BrowserCommandShortcut[] = [];
@@ -90,10 +122,24 @@ export async function loadBrowserCommandShortcuts(
         shortcut: normalized,
       });
     }
-    return active;
+    return { commands: active, isLive: true };
   } catch {
-    return DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
+    return {
+      commands: DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd })),
+      isLive: false,
+    };
   }
+}
+
+/**
+ * Queries live extension commands through ext.commands.getAll() when available,
+ * falling back to DEFAULT_BROWSER_COMMANDS if the API is unavailable or throws.
+ */
+export async function loadBrowserCommandShortcuts(
+  commandsApi: CommandsApiLike | undefined = ext?.commands
+): Promise<BrowserCommandShortcut[]> {
+  const { commands } = await loadBrowserCommandShortcutsWithStatus(commandsApi);
+  return commands;
 }
 
 function buildCommandLookup(

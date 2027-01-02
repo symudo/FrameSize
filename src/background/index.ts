@@ -13,11 +13,19 @@ import {
   undoResize,
 } from './actions';
 import { getCurrentDimensions } from './dimensions';
+import { BackgroundError } from './errors';
 import { applyResize } from './resizeEngine';
 import { clearTabAutoZoomOrigin, clearWindowUndoHistory } from './session';
 import { resolveWorkArea } from './workArea';
 
-export { applyPresetById, applyResize, getCurrentDimensions, resolveWorkArea, rotateCurrentWindow };
+export {
+  applyPresetById,
+  applyResize,
+  BackgroundError,
+  getCurrentDimensions,
+  resolveWorkArea,
+  rotateCurrentWindow,
+};
 
 export async function handleMessage(
   message: RuntimeMessage,
@@ -88,7 +96,8 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
     .then((data) => sendResponse({ ok: true, data }))
     .catch((err: unknown) => {
       const msg = err instanceof Error ? err.message : String(err);
-      sendResponse({ ok: false, error: msg });
+      const errorCode = err instanceof BackgroundError ? err.code : undefined;
+      sendResponse(errorCode ? { ok: false, error: msg, errorCode } : { ok: false, error: msg });
     });
   return true;
 });
