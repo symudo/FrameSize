@@ -15,6 +15,7 @@ import {
   measureHorizontalOverflowPx,
   TOOLTIP_HOST_ID,
 } from './overflow';
+import { createViewportOverlay, extractOverlaySettings } from './overlay';
 
 export interface ContentStorageState {
   getSettings: () => Settings;
@@ -126,6 +127,9 @@ if (
   let lastInnerH = window.innerHeight;
   let isReady = false;
   const overflowHighlighter = createOverflowHighlighter();
+  const viewportOverlay = createViewportOverlay({
+    settings: extractOverlaySettings(settings),
+  });
 
   const getMetrics = (): ViewportMetrics => {
     const horizontalOverflowPx = measureHorizontalOverflowPx();
@@ -138,6 +142,8 @@ if (
       screen: getWindowScreenWorkArea(window.outerWidth, window.outerHeight),
       horizontalOverflowPx,
       overflowHighlightActive: overflowHighlighter.isActive(),
+      rulersActive: viewportOverlay.isRulersActive(),
+      gridActive: viewportOverlay.isGridActive(),
     };
   };
 
@@ -368,6 +374,7 @@ if (
       if (targetSettingsVersion === settingsVersion) {
         settings = data.settings;
         hasHydrated = true;
+        viewportOverlay.updateSettings(extractOverlaySettings(settings));
       }
       if (targetPresetsVersion === presetsVersion) {
         presets = data.presets;
@@ -390,9 +397,17 @@ if (
     isReady = true;
   });
 
+  const onVisualViewportResize = () => {
+    if (document.hidden) return;
+    viewportOverlay.scheduleRender();
+  };
+
   window.addEventListener(
     'resize',
     () => {
+      if (!document.hidden) {
+        viewportOverlay.scheduleRender();
+      }
       if (!isReady) return;
       if (window.innerWidth === lastInnerW && window.innerHeight === lastInnerH) return;
       lastInnerW = window.innerWidth;
@@ -406,8 +421,12 @@ if (
     { passive: true }
   );
 
+  window.visualViewport?.addEventListener?.('resize', onVisualViewportResize, { passive: true });
+
   window.addEventListener('pagehide', () => {
     overflowHighlighter.clear();
+    viewportOverlay.destroy();
+    window.visualViewport?.removeEventListener?.('resize', onVisualViewportResize);
   });
 
   document.addEventListener('visibilitychange', () => {
@@ -445,9 +464,20 @@ if (
       sendResponse(getMetrics());
       return false;
     }
+    if (message.type === 'TOGGLE_PAGE_RULERS') {
+      viewportOverlay.toggleRulers();
+      sendResponse(getMetrics());
+      return false;
+    }
+    if (message.type === 'TOGGLE_PAGE_GRID') {
+      viewportOverlay.toggleGrid();
+      sendResponse(getMetrics());
+      return false;
+    }
     if (message.type === 'SHOW_TOOLTIP_HINT') {
       lastInnerW = window.innerWidth;
       lastInnerH = window.innerHeight;
+      viewportOverlay.scheduleRender();
       if (!settings.tooltipEnabled) {
         overflowHighlighter.scheduleSync();
       }
@@ -465,6 +495,7 @@ if (
         setSettings: (next) => {
           settingsVersion += 1;
           settings = next;
+          viewportOverlay.updateSettings(extractOverlaySettings(next));
         },
         setPresets: (next) => {
           presetsVersion += 1;

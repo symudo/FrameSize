@@ -793,4 +793,89 @@ describe('serialized read-modify-write and error handling', () => {
       'popup-new',
     ]);
   });
+
+  it('sanitizes overlay grid settings and preserves them across buildExportBundle and parseImportedConfig', async () => {
+    const { sanitizeSettings } = await import('../src/shared/storage');
+
+    // Valid custom overlay settings
+    const customSettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      gridMode: 'columns',
+      gridColumns: 8,
+      gridGutter: 24,
+      gridMargin: 32,
+      gridMaxWidth: 1200,
+      gridPixelStep: 16,
+      gridColor: '#0EA5E9',
+      gridOpacity: 0.25,
+    };
+
+    const sanitized = sanitizeSettings(customSettings);
+    expect(sanitized.gridMode).toBe('columns');
+    expect(sanitized.gridColumns).toBe(8);
+    expect(sanitized.gridGutter).toBe(24);
+    expect(sanitized.gridMargin).toBe(32);
+    expect(sanitized.gridMaxWidth).toBe(1200);
+    expect(sanitized.gridPixelStep).toBe(16);
+    expect(sanitized.gridColor).toBe('#0ea5e9');
+    expect(sanitized.gridOpacity).toBe(0.25);
+
+    // 3-digit hex normalization and null maxWidth
+    const shortHex = sanitizeSettings({ gridColor: '#F0A', gridMaxWidth: 0 });
+    expect(shortHex.gridColor).toBe('#ff00aa');
+    expect(shortHex.gridMaxWidth).toBeNull();
+
+    // Out-of-range / invalid values fall back to defaults
+    const invalid = sanitizeSettings({
+      gridMode: 'dots',
+      gridColumns: 99,
+      gridGutter: -4,
+      gridMargin: 999,
+      gridMaxWidth: 50,
+      gridPixelStep: 1,
+      gridColor: 'not-a-color',
+      gridOpacity: 2.5,
+    });
+    expect(invalid.gridMode).toBe(DEFAULT_SETTINGS.gridMode);
+    expect(invalid.gridColumns).toBe(DEFAULT_SETTINGS.gridColumns);
+    expect(invalid.gridGutter).toBe(DEFAULT_SETTINGS.gridGutter);
+    expect(invalid.gridMargin).toBe(DEFAULT_SETTINGS.gridMargin);
+    expect(invalid.gridMaxWidth).toBe(DEFAULT_SETTINGS.gridMaxWidth);
+    expect(invalid.gridPixelStep).toBe(DEFAULT_SETTINGS.gridPixelStep);
+    expect(invalid.gridColor).toBe(DEFAULT_SETTINGS.gridColor);
+    expect(invalid.gridOpacity).toBe(DEFAULT_SETTINGS.gridOpacity);
+
+    // Export / import round-trip preserves overlay settings
+    const bundle = buildExportBundle(DEFAULT_PRESETS, sanitized);
+    const parsed = parseImportedConfig(JSON.stringify(bundle));
+    expect(parsed.settings).toEqual(sanitized);
+
+    // Legacy bundle without overlay settings falls back safely to defaults
+    const legacyBundle = {
+      schema: 'framesize-v1',
+      exportedAt: '2025-01-01T00:00:00.000Z',
+      presets: DEFAULT_PRESETS,
+      settings: {
+        syncEnabled: false,
+        closePopupOnResize: true,
+        tooltipEnabled: true,
+        tooltipDuration: 2000,
+        tooltipPosition: 'bottom-right',
+        tooltipDisplay: 'both',
+        breakpointPreset: 'tailwind',
+        enablePageShortcuts: true,
+        autoZoomOversized: true,
+        language: 'en',
+      },
+    };
+    const parsedLegacy = parseImportedConfig(JSON.stringify(legacyBundle));
+    expect(parsedLegacy.settings?.gridMode).toBe(DEFAULT_SETTINGS.gridMode);
+    expect(parsedLegacy.settings?.gridColumns).toBe(DEFAULT_SETTINGS.gridColumns);
+    expect(parsedLegacy.settings?.gridGutter).toBe(DEFAULT_SETTINGS.gridGutter);
+    expect(parsedLegacy.settings?.gridMargin).toBe(DEFAULT_SETTINGS.gridMargin);
+    expect(parsedLegacy.settings?.gridMaxWidth).toBe(DEFAULT_SETTINGS.gridMaxWidth);
+    expect(parsedLegacy.settings?.gridPixelStep).toBe(DEFAULT_SETTINGS.gridPixelStep);
+    expect(parsedLegacy.settings?.gridColor).toBe(DEFAULT_SETTINGS.gridColor);
+    expect(parsedLegacy.settings?.gridOpacity).toBe(DEFAULT_SETTINGS.gridOpacity);
+  });
 });

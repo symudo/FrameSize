@@ -337,6 +337,26 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   }
   undoBtn.disabled = !dims.canUndo;
 
+  const isPageReady = pageStatus === 'ready';
+  const rulersActive = isPageReady && Boolean(dims.rulersActive);
+  const gridActive = isPageReady && Boolean(dims.gridActive);
+  syncOverlayToggleButton(
+    $<HTMLButtonElement>('btn-rulers'),
+    'ruler',
+    t('rulersLabel'),
+    rulersActive ? t('rulersActiveTitle') : t('rulersTitle'),
+    rulersActive,
+    !isPageReady
+  );
+  syncOverlayToggleButton(
+    $<HTMLButtonElement>('btn-grid'),
+    'grid',
+    t('gridLabel'),
+    gridActive ? t('gridActiveTitle') : t('gridTitle'),
+    gridActive,
+    !isPageReady
+  );
+
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
   const refW =
@@ -352,6 +372,24 @@ function updateMetricsUI(dims: CurrentDimensions): void {
 function setAccessibleButtonLabel(button: HTMLButtonElement, label: string): void {
   button.setAttribute('aria-label', label);
   button.title = label;
+}
+
+function syncOverlayToggleButton(
+  button: HTMLButtonElement,
+  iconName: 'ruler' | 'grid',
+  label: string,
+  tooltip: string,
+  active: boolean,
+  disabled: boolean
+): void {
+  const textEl = document.createElement('span');
+  textEl.textContent = label;
+  button.replaceChildren(createUiIcon(iconName), textEl);
+  button.disabled = disabled;
+  button.classList.toggle('active', active);
+  button.setAttribute('aria-pressed', String(active));
+  button.title = tooltip;
+  button.setAttribute('aria-label', tooltip);
 }
 
 function syncSegmentedTargetState(): void {
@@ -580,6 +618,23 @@ function applyStaticLabels(): void {
   setIconContent(btnSaveCustom, createUiIcon('plus'));
   setAccessibleButtonLabel(btnSaveCustom, t('savePreset'));
 
+  syncOverlayToggleButton(
+    $<HTMLButtonElement>('btn-rulers'),
+    'ruler',
+    t('rulersLabel'),
+    t('rulersTitle'),
+    false,
+    true
+  );
+  syncOverlayToggleButton(
+    $<HTMLButtonElement>('btn-grid'),
+    'grid',
+    t('gridLabel'),
+    t('gridTitle'),
+    false,
+    true
+  );
+
   $<HTMLDivElement>('seg-target-group').setAttribute('aria-label', t('presetTarget'));
   syncSegmentedTargetState();
 
@@ -649,6 +704,38 @@ function bindEvents(): void {
           ? t('overflowHighlightOnToast')
           : t('overflowHighlightOffToast')
       );
+    } catch (err) {
+      showErrorToast(err);
+    }
+  });
+
+  $<HTMLButtonElement>('btn-rulers').addEventListener('click', async () => {
+    if ($<HTMLButtonElement>('btn-rulers').disabled) return;
+    try {
+      const windowId = await getPopupWindowId();
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'TOGGLE_RULERS',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      });
+      updateMetricsUI(dims);
+      showToast(dims.rulersActive ? t('rulersOnToast') : t('rulersOffToast'));
+    } catch (err) {
+      showErrorToast(err);
+    }
+  });
+
+  $<HTMLButtonElement>('btn-grid').addEventListener('click', async () => {
+    if ($<HTMLButtonElement>('btn-grid').disabled) return;
+    try {
+      const windowId = await getPopupWindowId();
+      const dims = await sendBg<CurrentDimensions>({
+        type: 'TOGGLE_GRID',
+        screen: getPopupScreenWorkArea(),
+        windowId,
+      });
+      updateMetricsUI(dims);
+      showToast(dims.gridActive ? t('gridOnToast') : t('gridOffToast'));
     } catch (err) {
       showErrorToast(err);
     }

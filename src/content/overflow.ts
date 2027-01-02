@@ -1,3 +1,5 @@
+import { OVERLAY_HOST_ID } from './overlay';
+
 export const TOOLTIP_HOST_ID = 'framesize-tooltip-host';
 export const OVERFLOW_STYLE_ID = 'framesize-overflow-highlight-style';
 export const OVERFLOW_ATTR = 'data-framesize-overflow';
@@ -107,7 +109,7 @@ export function collectOverflowingElements(
     clippedAbs: boolean,
     clippedFixed: boolean
   ): void => {
-    if (el.id === TOOLTIP_HOST_ID) return;
+    if (el.id === TOOLTIP_HOST_ID || el.id === OVERLAY_HOST_ID) return;
 
     const tag = el.tagName ? el.tagName.toUpperCase() : '';
     if (SKIP_OVERFLOW_TAGS.has(tag)) return;

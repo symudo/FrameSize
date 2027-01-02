@@ -50,6 +50,8 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
   let metricsUnavailable = Boolean(opts.restricted || opts.metricsUnavailable);
   let currentOverflowPx = opts.horizontalOverflowPx ?? 0;
   let currentOverflowHighlightActive = opts.overflowHighlightActive ?? false;
+  let currentRulersActive = false;
+  let currentGridActive = false;
 
   const windowsMap = new Map<number, chrome.windows.Window>();
   const overheadByWinId = new Map<number, { dx: number; dy: number }>();
@@ -330,24 +332,38 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        rulersActive: currentRulersActive,
+        gridActive: currentGridActive,
       };
       return metrics;
     }
-    if (msg.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
-      if (opts.restricted) {
+    if (
+      msg.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' ||
+      msg.type === 'TOGGLE_PAGE_RULERS' ||
+      msg.type === 'TOGGLE_PAGE_GRID'
+    ) {
+      if (opts.restricted || metricsUnavailable) {
         throw new Error('Cannot access chrome:// URL');
       }
       const winId = windowIdByTabId.get(tid);
       const win = winId !== undefined ? windowsMap.get(winId) : undefined;
       const oh = (winId !== undefined ? overheadByWinId.get(winId) : undefined) ?? defaultOverhead;
       const currentZoom = zoomByTabId.get(tid) ?? 1;
-      currentOverflowHighlightActive = currentOverflowPx > 0 ? !currentOverflowHighlightActive : false;
+      if (msg.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT') {
+        currentOverflowHighlightActive = currentOverflowPx > 0 ? !currentOverflowHighlightActive : false;
+      } else if (msg.type === 'TOGGLE_PAGE_RULERS') {
+        currentRulersActive = !currentRulersActive;
+      } else if (msg.type === 'TOGGLE_PAGE_GRID') {
+        currentGridActive = !currentGridActive;
+      }
       return {
         innerWidth: Math.round(((win?.width ?? 1280) - oh.dx) / currentZoom),
         innerHeight: Math.round(((win?.height ?? 800) - oh.dy) / currentZoom),
         screen: workArea,
         horizontalOverflowPx: currentOverflowPx,
         overflowHighlightActive: currentOverflowHighlightActive,
+        rulersActive: currentRulersActive,
+        gridActive: currentGridActive,
       } satisfies ViewportMetrics;
     }
     return { ok: true };
@@ -1375,5 +1391,44 @@ describe('background reload recovery and uninjected auto-zoom', () => {
 
     expect(countMetricCalls()).toBe(7);
     expect(dims.pageStatus).toBe('needs-reload');
+  });
+
+  it('routes TOGGLE_RULERS and TOGGLE_GRID to active tab and degrades gracefully on restricted pages', async () => {
+    const readyEnv = createMockChromeEnv({ tabUrl: 'https://example.com' });
+    vi.resetModules();
+    const bgReady = await import('../src/background/index');
+
+    const rulersOn = (await bgReady.handleMessage({
+      type: 'TOGGLE_RULERS',
+      windowId: 1,
+    })) as { rulersActive?: boolean; gridActive?: boolean; pageStatus: string };
+    expect(readyEnv.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
+      type: 'TOGGLE_PAGE_RULERS',
+    });
+    expect(rulersOn.rulersActive).toBe(true);
+    expect(rulersOn.gridActive).toBe(false);
+    expect(rulersOn.pageStatus).toBe('ready');
+
+    const gridOn = (await bgReady.handleMessage({
+      type: 'TOGGLE_GRID',
+      windowId: 1,
+    })) as { rulersActive?: boolean; gridActive?: boolean };
+    expect(readyEnv.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
+      type: 'TOGGLE_PAGE_GRID',
+    });
+    expect(gridOn.rulersActive).toBe(true);
+    expect(gridOn.gridActive).toBe(true);
+
+    // Restricted page degrades cleanly without throwing
+    createMockChromeEnv({ tabUrl: 'chrome://extensions', restricted: true });
+    vi.resetModules();
+    const bgRestricted = await import('../src/background/index');
+    const restrictedRes = (await bgRestricted.handleMessage({
+      type: 'TOGGLE_RULERS',
+      windowId: 1,
+    })) as { rulersActive?: boolean; gridActive?: boolean; pageStatus: string };
+    expect(restrictedRes.pageStatus).toBe('restricted');
+    expect(restrictedRes.rulersActive).toBe(false);
+    expect(restrictedRes.gridActive).toBe(false);
   });
 });

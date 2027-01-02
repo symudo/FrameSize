@@ -1,11 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  collectOverflowingElements,
   createOverflowHighlighter,
   measureHorizontalOverflowPx,
   OVERFLOW_ATTR,
   OVERFLOW_STYLE_ID,
   TOOLTIP_HOST_ID,
 } from '../src/content/overflow';
+import {
+  createViewportOverlay,
+  OVERLAY_HOST_ID,
+  OVERLAY_Z_INDEX,
+} from '../src/content/overlay';
 import { DEFAULT_SETTINGS } from '../src/shared/defaults';
 import { STORAGE_KEYS } from '../src/shared/storage';
 import type { Preset, RuntimeMessage, Settings } from '../src/shared/types';
@@ -1419,6 +1425,7 @@ interface FakeElement {
   clientWidth: number;
   scrollWidth: number;
   style: Record<string, string>;
+  dataset: Record<string, string>;
   attributes: Map<string, string>;
   children: FakeElement[];
   parent: FakeElement | null;
@@ -1434,6 +1441,7 @@ interface FakeElement {
   attachShadow: (init: { mode: string }) => FakeElement;
   appendChild: (child: FakeElement) => FakeElement;
   append: (...nodes: FakeElement[]) => void;
+  replaceChildren: (...nodes: FakeElement[]) => void;
   contains: (node: FakeElement | null) => boolean;
   remove: () => void;
 }
@@ -1448,6 +1456,7 @@ function createFakeElement(tag = 'div'): FakeElement {
     clientWidth: 0,
     scrollWidth: 0,
     style: {},
+    dataset: {},
     attributes,
     children: [],
     parent: null,
@@ -1485,6 +1494,16 @@ function createFakeElement(tag = 'div'): FakeElement {
       return child;
     },
     append: (...nodes: FakeElement[]) => {
+      for (const node of nodes) {
+        node.parent = el;
+        el.children.push(node);
+      }
+    },
+    replaceChildren: (...nodes: FakeElement[]) => {
+      for (const child of el.children) {
+        child.parent = null;
+      }
+      el.children.length = 0;
       for (const node of nodes) {
         node.parent = el;
         el.children.push(node);
@@ -1576,6 +1595,10 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
   const cancelAnimationFrameMock = vi.fn((id: number) => {
     rafQueue.delete(id);
   });
+  win.requestAnimationFrame = requestAnimationFrameMock;
+  win.cancelAnimationFrame = cancelAnimationFrameMock;
+
+  let storageChangeListener: OnChangedListener | null = null;
 
   type MessageListener = (
     message: RuntimeMessage,
@@ -1612,7 +1635,9 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
         set: vi.fn(),
       },
       onChanged: {
-        addListener: vi.fn(),
+        addListener: vi.fn((fn: OnChangedListener) => {
+          storageChangeListener = fn;
+        }),
       },
     },
     runtime: {
@@ -1663,6 +1688,14 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
     return sendResponse;
   };
 
+  const dispatchPageHide = () => {
+    for (const fn of windowListeners.get('pagehide') ?? []) fn();
+  };
+
+  const emitStorageChange = (changes: StorageChangeMap, areaName = 'local') => {
+    storageChangeListener?.(changes, areaName);
+  };
+
   return {
     win,
     doc,
@@ -1671,6 +1704,8 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
     cancelAnimationFrameMock,
     getTooltipEl,
     dispatchResize,
+    dispatchPageHide,
+    emitStorageChange,
     setHidden,
     flushAnimationFrames,
     sendRuntimeMessage,
@@ -1822,6 +1857,8 @@ describe('content HUD visibility and animation frame lifecycle', () => {
       },
       horizontalOverflowPx: 0,
       overflowHighlightActive: false,
+      rulersActive: false,
+      gridActive: false,
     });
 
     env.setHidden(false);
@@ -1843,5 +1880,206 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     );
     expect(addListenerCalls).toContain('pagehide');
     expect(addListenerCalls).not.toContain('beforeunload');
+  });
+});
+
+describe('viewport rulers and layout grid overlay', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    const g = globalThis as Record<string, unknown>;
+    delete g.chrome;
+    delete g.browser;
+    delete g.window;
+    delete g.document;
+    delete g.requestAnimationFrame;
+    delete g.cancelAnimationFrame;
+  });
+
+  it('mounts click-through Shadow DOM overlay with rulers and updates ticks on resize via rAF', async () => {
+    const env = await setupContentEnv({ hidden: false, innerWidth: 500, innerHeight: 300 });
+
+    const toggleOn = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_RULERS' });
+    expect(toggleOn).toHaveBeenCalledWith(
+      expect.objectContaining({ rulersActive: true, gridActive: false })
+    );
+
+    const host = env.doc.getElementById(OVERLAY_HOST_ID);
+    expect(host).not.toBeNull();
+    expect(host?.style.pointerEvents).toBe('none');
+    expect(host?.style.zIndex).toBe(OVERLAY_Z_INDEX);
+    expect(host?.shadowRoot).not.toBeNull();
+
+    const root = host!.shadowRoot!.children.find((c) => c.className === 'fs-overlay-root');
+    const rulersLayer = root!.children.find((c) => c.classList.contains('fs-rulers-layer'));
+    expect(rulersLayer?.classList.contains('hidden')).toBe(false);
+
+    const topSvg = rulersLayer!.children.find((c) => c.getAttribute('class') === 'fs-ruler-top');
+    expect(topSvg?.getAttribute('width')).toBe('500');
+    const topLabels = topSvg!.children
+      .filter((c) => c.getAttribute('class') === 'fs-ruler-label')
+      .map((c) => c.textContent);
+    expect(topLabels).toEqual(['100', '200', '300', '400', '500']);
+
+    const majorTickPath = topSvg!.children.find((c) => c.getAttribute('class') === 'fs-tick-major');
+    const mediumTickPath = topSvg!.children.find((c) => c.getAttribute('class') === 'fs-tick-medium');
+    const minorTickPath = topSvg!.children.find((c) => c.getAttribute('class') === 'fs-tick-minor');
+    expect(majorTickPath?.getAttribute('d')).toContain('M100.5 ');
+    expect(mediumTickPath?.getAttribute('d')).toContain('M50.5 ');
+    expect(minorTickPath?.getAttribute('d')).toContain('M10.5 ');
+
+    // Resize updates ruler width within one animation frame
+    env.dispatchResize(800, 600);
+    env.flushAnimationFrames();
+
+    const updatedTopSvg = rulersLayer!.children.find(
+      (c) => c.getAttribute('class') === 'fs-ruler-top'
+    );
+    expect(updatedTopSvg?.getAttribute('width')).toBe('800');
+    const updatedLeftSvg = rulersLayer!.children.find(
+      (c) => c.getAttribute('class') === 'fs-ruler-left'
+    );
+    expect(updatedLeftSvg?.getAttribute('height')).toBe('600');
+
+    // Toggling off unmounts the overlay host cleanly
+    const toggleOff = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_RULERS' });
+    expect(toggleOff).toHaveBeenCalledWith(
+      expect.objectContaining({ rulersActive: false, gridActive: false })
+    );
+    expect(env.doc.getElementById(OVERLAY_HOST_ID)).toBeNull();
+  });
+
+  it('renders column and pixel layout grids and live-updates on storage.onChanged and pagehide', async () => {
+    const env = await setupContentEnv({
+      hidden: false,
+      innerWidth: 1280,
+      innerHeight: 800,
+      settings: {
+        gridMode: 'columns',
+        gridColumns: 12,
+        gridGutter: 24,
+        gridMargin: 16,
+        gridMaxWidth: 1200,
+        gridColor: '#4f46e5',
+        gridOpacity: 0.2,
+      },
+    });
+
+    const toggleGrid = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_GRID' });
+    expect(toggleGrid).toHaveBeenCalledWith(
+      expect.objectContaining({ gridActive: true, rulersActive: false })
+    );
+
+    const host = env.doc.getElementById(OVERLAY_HOST_ID)!;
+    const root = host.shadowRoot!.children.find((c) => c.className === 'fs-overlay-root')!;
+    const gridLayer = root.children.find((c) => c.classList.contains('fs-grid-layer'))!;
+    expect(gridLayer.classList.contains('hidden')).toBe(false);
+
+    const colsContainer = gridLayer.children[0];
+    expect(colsContainer.dataset.gridMode).toBe('columns');
+    expect(colsContainer.children.length).toBe(12);
+    expect(colsContainer.style.columnGap).toBe('24px');
+    expect(colsContainer.style.paddingLeft).toBe('16px');
+    expect(colsContainer.style.maxWidth).toBe('1200px');
+
+    // Live settings sync switches to 8px pixel grid without page reload
+    env.emitStorageChange(
+      {
+        [STORAGE_KEYS.SETTINGS]: {
+          newValue: {
+            ...DEFAULT_SETTINGS,
+            syncEnabled: false,
+            gridMode: 'pixel',
+            gridPixelStep: 16,
+            gridColor: '#ef4444',
+            gridOpacity: 0.25,
+          },
+        },
+      },
+      'local'
+    );
+
+    const pixelGrid = gridLayer.children[0];
+    expect(pixelGrid.dataset.gridMode).toBe('pixel');
+    expect(pixelGrid.dataset.pixelStep).toBe('16');
+    expect(pixelGrid.style.backgroundSize).toContain('16px 16px');
+
+    // pagehide removes overlay DOM nodes
+    env.dispatchPageHide();
+    expect(env.doc.getElementById(OVERLAY_HOST_ID)).toBeNull();
+  });
+
+  it('skips OVERLAY_HOST_ID in collectOverflowingElements to prevent false overflow warnings', () => {
+    const docEl = createFakeElement('html');
+    docEl.clientWidth = 1000;
+    docEl.scrollWidth = 1000;
+
+    const body = createFakeElement('body');
+    const overlayHost = createFakeElement('div');
+    overlayHost.id = OVERLAY_HOST_ID;
+    (overlayHost as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
+      () => ({ left: 0, right: 1600, top: 0, bottom: 900, width: 1600, height: 900 } as DOMRect);
+
+    const realOverflow = createFakeElement('div');
+    realOverflow.id = 'wide-card';
+    (realOverflow as unknown as { getBoundingClientRect: () => DOMRect }).getBoundingClientRect =
+      () => ({ left: 0, right: 1200, top: 0, bottom: 100, width: 1200, height: 100 } as DOMRect);
+
+    body.append(overlayHost, realOverflow);
+
+    const fakeDoc = {
+      documentElement: docEl,
+      body,
+    } as unknown as Document;
+
+    const fakeWin = {
+      innerWidth: 1000,
+      scrollX: 0,
+      getComputedStyle: () =>
+        ({
+          display: 'block',
+          opacity: '1',
+          position: 'static',
+          overflow: 'visible',
+          overflowX: 'visible',
+          visibility: 'visible',
+          direction: 'ltr',
+        }) as CSSStyleDeclaration,
+    } as unknown as Window;
+
+    const result = collectOverflowingElements(fakeDoc, fakeWin);
+    expect(result.elements.has(overlayHost as unknown as Element)).toBe(false);
+    expect(result.elements.has(realOverflow as unknown as Element)).toBe(true);
+  });
+
+  it('coalesces multiple scheduleRender calls into a single rAF callback', () => {
+    const docEl = createFakeElement('html');
+    const fakeDoc = {
+      documentElement: docEl,
+      createElement: (tag: string) => createFakeElement(tag),
+      createElementNS: (_ns: string, tag: string) => createFakeElement(tag),
+      getElementById: (id: string) => docEl.children.find((c) => c.id === id) ?? null,
+    } as unknown as Document;
+
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const fakeWin = {
+      innerWidth: 1000,
+      innerHeight: 700,
+      requestAnimationFrame: vi.fn((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      }),
+      cancelAnimationFrame: vi.fn(),
+    } as unknown as Window;
+
+    const overlay = createViewportOverlay({ doc: fakeDoc, win: fakeWin });
+    overlay.toggleRulers();
+    overlay.scheduleRender();
+    overlay.scheduleRender();
+    overlay.scheduleRender();
+
+    expect(fakeWin.requestAnimationFrame).toHaveBeenCalledTimes(1);
+    rafCallbacks[0](16);
+    overlay.destroy();
+    expect(docEl.children.length).toBe(0);
   });
 });

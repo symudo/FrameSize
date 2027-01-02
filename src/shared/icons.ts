@@ -56,7 +56,9 @@ export type UiIconName =
   | 'arrowDown'
   | 'edit'
   | 'trash'
-  | 'warning';
+  | 'warning'
+  | 'ruler'
+  | 'grid';
 
 const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
@@ -178,6 +180,23 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       },
       { tag: 'line', attrs: { x1: '12', y1: '9', x2: '12', y2: '13' } },
       { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12.01', y2: '17' } },
+    ],
+  },
+  ruler: {
+    shapes: [
+      { tag: 'path', attrs: { d: 'M3 7h18v10H3z' } },
+      { tag: 'line', attrs: { x1: '7', y1: '7', x2: '7', y2: '11' } },
+      { tag: 'line', attrs: { x1: '11', y1: '7', x2: '11', y2: '13' } },
+      { tag: 'line', attrs: { x1: '15', y1: '7', x2: '15', y2: '11' } },
+      { tag: 'line', attrs: { x1: '19', y1: '7', x2: '19', y2: '11' } },
+    ],
+  },
+  grid: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '3', width: '7', height: '7', rx: '1' } },
+      { tag: 'rect', attrs: { x: '14', y: '3', width: '7', height: '7', rx: '1' } },
+      { tag: 'rect', attrs: { x: '3', y: '14', width: '7', height: '7', rx: '1' } },
+      { tag: 'rect', attrs: { x: '14', y: '14', width: '7', height: '7', rx: '1' } },
     ],
   },
 };

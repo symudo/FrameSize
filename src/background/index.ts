@@ -57,9 +57,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+type PageMetricMessageType =
+  | 'QUERY_PAGE_METRICS'
+  | 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+  | 'TOGGLE_PAGE_RULERS'
+  | 'TOGGLE_PAGE_GRID';
+
 async function sendTabMetricsMessage(
   tabId: number | undefined,
-  type: 'QUERY_PAGE_METRICS' | 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+  type: PageMetricMessageType
 ): Promise<ViewportMetrics | null> {
   if (!tabId) return null;
   try {
@@ -77,10 +83,6 @@ async function sendTabMetricsMessage(
 
 async function queryTabMetrics(tabId?: number): Promise<ViewportMetrics | null> {
   return sendTabMetricsMessage(tabId, 'QUERY_PAGE_METRICS');
-}
-
-async function toggleTabOverflowHighlight(tabId?: number): Promise<ViewportMetrics | null> {
-  return sendTabMetricsMessage(tabId, 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT');
 }
 
 async function getTabZoom(tabId?: number): Promise<number> {
@@ -355,6 +357,8 @@ async function finalizeCurrentDimensions(params: {
     isRestrictedPage: pageStatus === 'restricted',
     horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
+    rulersActive: metrics ? Boolean(metrics.rulersActive) : false,
+    gridActive: metrics ? Boolean(metrics.gridActive) : false,
   };
 }
 
@@ -693,6 +697,8 @@ export async function applyResize(
     isRestrictedPage: finalPageStatus === 'restricted',
     horizontalOverflowPx: latestMetrics ? (latestMetrics.horizontalOverflowPx ?? 0) : 0,
     overflowHighlightActive: latestMetrics ? Boolean(latestMetrics.overflowHighlightActive) : false,
+    rulersActive: latestMetrics ? Boolean(latestMetrics.rulersActive) : false,
+    gridActive: latestMetrics ? Boolean(latestMetrics.gridActive) : false,
   };
 }
 
@@ -801,13 +807,14 @@ async function resetCurrentTabZoom(
   return getCurrentDimensions(hintScreen, false, win.id);
 }
 
-async function toggleOverflowHighlight(
+async function togglePageMetricFeature(
+  type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' | 'TOGGLE_PAGE_RULERS' | 'TOGGLE_PAGE_GRID',
   hintScreen?: ScreenWorkArea,
   windowId?: number
 ): Promise<CurrentDimensions> {
   const { win, tab } = await resolveActiveWindowAndTab(windowId);
   const [metrics, zoom, sysArea, sessionState] = await Promise.all([
-    toggleTabOverflowHighlight(tab?.id),
+    sendTabMetricsMessage(tab?.id, type),
     getTabZoom(tab?.id),
     getSystemDisplayWorkArea(win),
     readSessionState(win.id, tab?.id),
@@ -822,6 +829,27 @@ async function toggleOverflowHighlight(
     hintScreen,
     autoZoomApplied: false,
   });
+}
+
+async function toggleOverflowHighlight(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  return togglePageMetricFeature('TOGGLE_PAGE_OVERFLOW_HIGHLIGHT', hintScreen, windowId);
+}
+
+async function toggleRulers(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  return togglePageMetricFeature('TOGGLE_PAGE_RULERS', hintScreen, windowId);
+}
+
+async function toggleGrid(
+  hintScreen?: ScreenWorkArea,
+  windowId?: number
+): Promise<CurrentDimensions> {
+  return togglePageMetricFeature('TOGGLE_PAGE_GRID', hintScreen, windowId);
 }
 
 function createTabReloadWaiter(
@@ -1000,6 +1028,10 @@ export async function handleMessage(
       return resetCurrentTabZoom(message.screen, message.windowId ?? senderWindowId);
     case 'TOGGLE_OVERFLOW_HIGHLIGHT':
       return toggleOverflowHighlight(message.screen, message.windowId ?? senderWindowId);
+    case 'TOGGLE_RULERS':
+      return toggleRulers(message.screen, message.windowId ?? senderWindowId);
+    case 'TOGGLE_GRID':
+      return toggleGrid(message.screen, message.windowId ?? senderWindowId);
     case 'RELOAD_ACTIVE_TAB':
       return reloadActiveTab(message.screen, message.windowId ?? senderWindowId);
     case 'UNDO_RESIZE':
@@ -1034,7 +1066,9 @@ ext.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse
   if (
     message.type === 'QUERY_PAGE_METRICS' ||
     message.type === 'SHOW_TOOLTIP_HINT' ||
-    message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT'
+    message.type === 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' ||
+    message.type === 'TOGGLE_PAGE_RULERS' ||
+    message.type === 'TOGGLE_PAGE_GRID'
   ) {
     return false;
   }

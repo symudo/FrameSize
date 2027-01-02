@@ -34,11 +34,13 @@ import {
   mutateSettings,
   parseImportedConfig,
   replaceAppData,
+  sanitizeSettings,
   STORAGE_KEYS,
 } from '../shared/storage';
 import type {
   BreakpointPreset,
   DeviceType,
+  GridMode,
   LanguageSetting,
   Preset,
   ResizeTarget,
@@ -115,6 +117,7 @@ function renderI18n(): void {
 
   $<HTMLButtonElement>('nav-presets').textContent = t('navPresets');
   $<HTMLButtonElement>('nav-tooltip').textContent = t('navTooltip');
+  $<HTMLButtonElement>('nav-overlay').textContent = t('navOverlay');
   $<HTMLButtonElement>('nav-general').textContent = t('navGeneral');
   $<HTMLButtonElement>('nav-backup').textContent = t('navBackup');
 
@@ -169,6 +172,29 @@ function renderI18n(): void {
     cell.classList.toggle('active', isSelected);
     cell.setAttribute('aria-pressed', String(isSelected));
   }
+
+  // Overlay section
+  $<HTMLHeadingElement>('heading-overlay').textContent = t('overlaySectionTitle');
+  $<HTMLParagraphElement>('subtitle-overlay').textContent = t('overlaySectionDesc');
+  $<HTMLLabelElement>('lbl-grid-mode').textContent = t('gridModeLabel');
+  $<HTMLLabelElement>('lbl-grid-columns').textContent = t('gridColumnsLabel');
+  $<HTMLLabelElement>('lbl-grid-gutter').textContent = t('gridGutterLabel');
+  $<HTMLLabelElement>('lbl-grid-margin').textContent = t('gridMarginLabel');
+  $<HTMLLabelElement>('lbl-grid-max-width').textContent = t('gridMaxWidthLabel');
+  $<HTMLDivElement>('desc-grid-max-width').textContent = t('gridMaxWidthDesc');
+  $<HTMLInputElement>('opt-grid-max-width').placeholder = t('gridMaxWidthPlaceholder');
+  $<HTMLLabelElement>('lbl-grid-pixel-step').textContent = t('gridPixelStepLabel');
+  $<HTMLLabelElement>('lbl-grid-color').textContent = t('gridColorLabel');
+  $<HTMLLabelElement>('lbl-grid-opacity').textContent = t('gridOpacityLabel');
+
+  populateSelect(
+    $<HTMLSelectElement>('opt-grid-mode'),
+    [
+      { value: 'columns', label: t('gridModeColumns') },
+      { value: 'pixel', label: t('gridModePixel') },
+    ],
+    settings.gridMode
+  );
 
   // General section
   $<HTMLHeadingElement>('heading-general').textContent = t('generalSectionTitle');
@@ -304,6 +330,25 @@ function syncSettingsControls(): void {
   $<HTMLInputElement>('opt-page-shortcuts').checked = settings.enablePageShortcuts;
   $<HTMLInputElement>('opt-auto-zoom').checked = settings.autoZoomOversized;
   $<HTMLSelectElement>('opt-language').value = settings.language;
+
+  $<HTMLSelectElement>('opt-grid-mode').value = settings.gridMode;
+  $<HTMLInputElement>('opt-grid-columns').value = String(settings.gridColumns);
+  $<HTMLInputElement>('opt-grid-gutter').value = String(settings.gridGutter);
+  $<HTMLInputElement>('opt-grid-margin').value = String(settings.gridMargin);
+  $<HTMLInputElement>('opt-grid-max-width').value =
+    settings.gridMaxWidth !== null ? String(settings.gridMaxWidth) : '';
+  $<HTMLInputElement>('opt-grid-pixel-step').value = String(settings.gridPixelStep);
+  $<HTMLInputElement>('opt-grid-color').value = settings.gridColor;
+  $<HTMLSpanElement>('val-grid-color').textContent = settings.gridColor;
+  $<HTMLInputElement>('opt-grid-opacity').value = String(settings.gridOpacity);
+  $<HTMLSpanElement>('val-grid-opacity').textContent = `${Math.round(settings.gridOpacity * 100)}%`;
+
+  const isPixelMode = settings.gridMode === 'pixel';
+  $<HTMLDivElement>('row-grid-columns').classList.toggle('hidden', isPixelMode);
+  $<HTMLDivElement>('row-grid-gutter').classList.toggle('hidden', isPixelMode);
+  $<HTMLDivElement>('row-grid-margin').classList.toggle('hidden', isPixelMode);
+  $<HTMLDivElement>('row-grid-max-width').classList.toggle('hidden', isPixelMode);
+  $<HTMLDivElement>('row-grid-pixel-step').classList.toggle('hidden', !isPixelMode);
 
   for (const cell of document.querySelectorAll<HTMLButtonElement>('.pos-cell')) {
     const isSelected = cell.dataset.pos === settings.tooltipPosition;
@@ -1194,6 +1239,56 @@ function bindEvents(): void {
   $<HTMLInputElement>('opt-tooltip-duration').addEventListener('change', async (ev) => {
     const ms = Number((ev.target as HTMLInputElement).value);
     await persistSettings((current) => ({ ...current, tooltipDuration: ms }));
+  });
+
+  // Overlay settings
+  $<HTMLSelectElement>('opt-grid-mode').addEventListener('change', async (ev) => {
+    const gridMode = (ev.target as HTMLSelectElement).value as GridMode;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridMode }));
+  });
+
+  $<HTMLInputElement>('opt-grid-columns').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridColumns: raw }));
+  });
+
+  $<HTMLInputElement>('opt-grid-gutter').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridGutter: raw }));
+  });
+
+  $<HTMLInputElement>('opt-grid-margin').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridMargin: raw }));
+  });
+
+  $<HTMLInputElement>('opt-grid-max-width').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value.trim();
+    await persistSettings((current) =>
+      sanitizeSettings({ ...current, gridMaxWidth: raw === '' ? null : raw })
+    );
+  });
+
+  $<HTMLInputElement>('opt-grid-pixel-step').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridPixelStep: raw }));
+  });
+
+  $<HTMLInputElement>('opt-grid-color').addEventListener('input', (ev) => {
+    $<HTMLSpanElement>('val-grid-color').textContent = (ev.target as HTMLInputElement).value.toLowerCase();
+  });
+  $<HTMLInputElement>('opt-grid-color').addEventListener('change', async (ev) => {
+    const raw = (ev.target as HTMLInputElement).value;
+    await persistSettings((current) => sanitizeSettings({ ...current, gridColor: raw }));
+  });
+
+  $<HTMLInputElement>('opt-grid-opacity').addEventListener('input', (ev) => {
+    const opacity = Number((ev.target as HTMLInputElement).value);
+    $<HTMLSpanElement>('val-grid-opacity').textContent = `${Math.round(opacity * 100)}%`;
+  });
+  $<HTMLInputElement>('opt-grid-opacity').addEventListener('change', async (ev) => {
+    const opacity = Number((ev.target as HTMLInputElement).value);
+    await persistSettings((current) => sanitizeSettings({ ...current, gridOpacity: opacity }));
   });
 
   // General settings

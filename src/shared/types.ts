@@ -13,6 +13,7 @@ export type TooltipPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'to
 export type TooltipDisplayMode = 'both' | 'viewport' | 'window';
 export type BreakpointPreset = 'tailwind' | 'bootstrap' | 'off';
 export type LanguageSetting = 'auto' | 'zh' | 'en';
+export type GridMode = 'columns' | 'pixel';
 
 export interface Preset {
   id: string;
@@ -38,6 +39,14 @@ export interface Settings {
   enablePageShortcuts: boolean;
   autoZoomOversized: boolean; // 目标 Viewport 超出当前屏幕可用尺寸时自动降低页面 Zoom 以精准模拟
   language: LanguageSetting;
+  gridMode: GridMode;
+  gridColumns: number;
+  gridGutter: number;
+  gridMargin: number;
+  gridMaxWidth: number | null;
+  gridPixelStep: number;
+  gridColor: string;
+  gridOpacity: number;
 }
 
 export interface ScreenWorkArea {
@@ -69,6 +78,8 @@ export interface ViewportMetrics {
   screen: ScreenWorkArea;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  rulersActive?: boolean;
+  gridActive?: boolean;
 }
 
 export interface FrameOverhead {
@@ -102,6 +113,8 @@ export interface CurrentDimensions {
   isRestrictedPage: boolean;
   horizontalOverflowPx?: number;
   overflowHighlightActive?: boolean;
+  rulersActive?: boolean;
+  gridActive?: boolean;
 }
 
 export interface ResizePayload {
@@ -137,9 +150,13 @@ export type RuntimeMessage =
   | { type: 'CENTER_WINDOW'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'RESET_ZOOM'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'TOGGLE_OVERFLOW_HIGHLIGHT'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'TOGGLE_RULERS'; screen?: ScreenWorkArea; windowId?: number }
+  | { type: 'TOGGLE_GRID'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'RELOAD_ACTIVE_TAB'; screen?: ScreenWorkArea; windowId?: number }
   | { type: 'UNDO_RESIZE'; windowId?: number }
   | { type: 'MAXIMIZE_WINDOW'; windowId?: number }
   | { type: 'QUERY_PAGE_METRICS' }
   | { type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' }
+  | { type: 'TOGGLE_PAGE_RULERS' }
+  | { type: 'TOGGLE_PAGE_GRID' }
   | { type: 'SHOW_TOOLTIP_HINT'; windowWidth?: number; windowHeight?: number };

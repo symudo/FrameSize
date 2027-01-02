@@ -98,6 +98,45 @@ export function sanitizePresets(raw: unknown): Preset[] {
   return raw.map(sanitizePreset).filter((p): p is Preset => p !== null);
 }
 
+function sanitizeIntInRange(val: unknown, min: number, max: number, fallback: number): number {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  const rounded = Math.round(n);
+  if (rounded < min || rounded > max) return fallback;
+  return rounded;
+}
+
+function sanitizeOptionalMaxWidth(val: unknown, fallback: number | null): number | null {
+  if (val === null || val === '' || val === 0 || val === '0') return null;
+  if (val === undefined) return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  const rounded = Math.round(n);
+  if (rounded < 200 || rounded > 4096) return fallback;
+  return rounded;
+}
+
+function sanitizeHexColor(val: unknown, fallback: string): string {
+  if (typeof val !== 'string') return fallback;
+  const trimmed = val.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) {
+    return trimmed.toLowerCase();
+  }
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+function sanitizeGridOpacity(val: unknown, fallback: number): number {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0.05 || n > 1) return fallback;
+  return Math.round(n * 100) / 100;
+}
+
 export function sanitizeSettings(raw: unknown): Settings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
   const obj = raw as Record<string, unknown>;
@@ -106,6 +145,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   const display = obj.tooltipDisplay;
   const lang = obj.language;
   const dur = Number(obj.tooltipDuration);
+  const gridMode = obj.gridMode;
 
   return {
     syncEnabled: typeof obj.syncEnabled === 'boolean' ? obj.syncEnabled : DEFAULT_SETTINGS.syncEnabled,
@@ -139,6 +179,14 @@ export function sanitizeSettings(raw: unknown): Settings {
         ? obj.autoZoomOversized
         : DEFAULT_SETTINGS.autoZoomOversized,
     language: lang === 'auto' || lang === 'zh' || lang === 'en' ? lang : DEFAULT_SETTINGS.language,
+    gridMode: gridMode === 'columns' || gridMode === 'pixel' ? gridMode : DEFAULT_SETTINGS.gridMode,
+    gridColumns: sanitizeIntInRange(obj.gridColumns, 1, 24, DEFAULT_SETTINGS.gridColumns),
+    gridGutter: sanitizeIntInRange(obj.gridGutter, 0, 128, DEFAULT_SETTINGS.gridGutter),
+    gridMargin: sanitizeIntInRange(obj.gridMargin, 0, 256, DEFAULT_SETTINGS.gridMargin),
+    gridMaxWidth: sanitizeOptionalMaxWidth(obj.gridMaxWidth, DEFAULT_SETTINGS.gridMaxWidth),
+    gridPixelStep: sanitizeIntInRange(obj.gridPixelStep, 4, 128, DEFAULT_SETTINGS.gridPixelStep),
+    gridColor: sanitizeHexColor(obj.gridColor, DEFAULT_SETTINGS.gridColor),
+    gridOpacity: sanitizeGridOpacity(obj.gridOpacity, DEFAULT_SETTINGS.gridOpacity),
   };
 }
 

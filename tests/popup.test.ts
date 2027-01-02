@@ -1371,4 +1371,74 @@ describe('popup toolbar actions and retry banner', () => {
       windowId: 7,
     });
   });
+
+  it('toggles viewport rulers and layout grid on ready pages and updates aria-pressed, active class, and toast', async () => {
+    let rulersActive = false;
+    let gridActive = false;
+    const { getEl, sendMessage } = await setupPopupHarness(async (msg) => {
+      const { type } = msg as { type: string };
+      if (type === 'TOGGLE_RULERS') {
+        rulersActive = !rulersActive;
+      } else if (type === 'TOGGLE_GRID') {
+        gridActive = !gridActive;
+      }
+      return {
+        ok: true,
+        data: makeDims({ rulersActive, gridActive }),
+      };
+    });
+
+    const rulersBtn = getEl('btn-rulers');
+    const gridBtn = getEl('btn-grid');
+    expect(rulersBtn.disabled).toBe(false);
+    expect(gridBtn.disabled).toBe(false);
+    expect(rulersBtn.getAttribute('aria-pressed')).toBe('false');
+    expect(gridBtn.getAttribute('aria-pressed')).toBe('false');
+
+    await triggerClick(rulersBtn);
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      type: 'TOGGLE_RULERS',
+      screen: expectedScreen,
+      windowId: 7,
+    });
+    expect(rulersBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(rulersBtn.classList.contains('active')).toBe(true);
+    expect(getEl('toast').textContent).toBe('Viewport rulers enabled');
+
+    await triggerClick(gridBtn);
+    expect(sendMessage).toHaveBeenLastCalledWith({
+      type: 'TOGGLE_GRID',
+      screen: expectedScreen,
+      windowId: 7,
+    });
+    expect(gridBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(gridBtn.classList.contains('active')).toBe(true);
+    expect(getEl('toast').textContent).toBe('Layout grid enabled');
+  });
+
+  it('disables ruler and grid toggles on restricted and needs-reload pages without sending toggle messages', async () => {
+    for (const status of ['restricted', 'needs-reload'] as const) {
+      const { getEl, sendMessage } = await setupPopupHarness(async () => ({
+        ok: true,
+        data: makeDims({
+          pageStatus: status,
+          isRestrictedPage: status === 'restricted',
+          viewportWidth: null,
+          viewportHeight: null,
+        }),
+      }));
+
+      const rulersBtn = getEl('btn-rulers');
+      const gridBtn = getEl('btn-grid');
+      expect(rulersBtn.disabled).toBe(true);
+      expect(gridBtn.disabled).toBe(true);
+      expect(rulersBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(gridBtn.getAttribute('aria-pressed')).toBe('false');
+
+      const callsBefore = sendMessage.mock.calls.length;
+      await triggerClick(rulersBtn);
+      await triggerClick(gridBtn);
+      expect(sendMessage.mock.calls.length).toBe(callsBefore);
+    }
+  });
 });

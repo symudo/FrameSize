@@ -86,6 +86,14 @@ export const DEFAULT_SETTINGS: Settings = {
   enablePageShortcuts: true,
   autoZoomOversized: true,
   language: 'auto',
+  gridMode: 'columns',
+  gridColumns: 12,
+  gridGutter: 16,
+  gridMargin: 16,
+  gridMaxWidth: null,
+  gridPixelStep: 8,
+  gridColor: '#4f46e5',
+  gridOpacity: 0.15,
 };
 
 export const DEFAULT_OVERHEAD = {

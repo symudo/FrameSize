@@ -415,6 +415,53 @@ html, body {
   letter-spacing: 0.05em;
 }
 
+.overlay-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.overlay-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, border-color 130ms ease;
+}
+
+.overlay-toggle-btn svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+
+.overlay-toggle-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.overlay-toggle-btn.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-fg);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+
+.overlay-toggle-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .preset-list {
   list-style: none;
   display: flex;
@@ -794,6 +841,7 @@ html, body {
 
 /* Focus indicators */
 .icon-btn:focus-visible,
+.overlay-toggle-btn:focus-visible,
 .zoom-pill:focus-visible,
 .overflow-pill:focus-visible,
 .banner-action-btn:focus-visible,
@@ -839,6 +887,7 @@ html, body {
   .btn-secondary,
   .btn-primary,
   .icon-btn,
+  .overlay-toggle-btn,
   .badge,
   .kbd,
   .bp-pill,
@@ -860,11 +909,13 @@ html, body {
   }
 
   .preset-item.active,
+  .overlay-toggle-btn.active,
   .seg-btn.active {
     border-color: Highlight;
   }
 
   .icon-btn:focus-visible,
+  .overlay-toggle-btn:focus-visible,
   .zoom-pill:focus-visible,
   .overflow-pill:focus-visible,
   .banner-action-btn:focus-visible,

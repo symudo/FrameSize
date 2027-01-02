@@ -1031,4 +1031,74 @@ describe('options page shortcut conflict UX', () => {
       harness.getEl('preset-table').children[0].querySelector('.kbd')?.classList.contains('kbd-conflict')
     ).toBe(true);
   });
+
+  it('syncs and persists layout grid overlay settings and switches column/pixel mode rows', async () => {
+    const h = await setupOptionsHarness({
+      initialSettings: {
+        syncEnabled: false,
+        gridMode: 'columns',
+        gridColumns: 12,
+        gridGutter: 16,
+        gridMargin: 16,
+        gridMaxWidth: null,
+        gridPixelStep: 8,
+        gridColor: '#4f46e5',
+        gridOpacity: 0.15,
+      },
+    });
+
+    expect(h.getEl('opt-grid-mode').value).toBe('columns');
+    expect(h.getEl('opt-grid-columns').value).toBe('12');
+    expect(h.getEl('opt-grid-max-width').value).toBe('');
+    expect(h.getEl('val-grid-color').textContent).toBe('#4f46e5');
+    expect(h.getEl('val-grid-opacity').textContent).toBe('15%');
+    expect(h.getEl('row-grid-columns').classList.contains('hidden')).toBe(false);
+    expect(h.getEl('row-grid-pixel-step').classList.contains('hidden')).toBe(true);
+
+    // Update columns, gutter, max width, color, opacity
+    const colsInput = h.getEl('opt-grid-columns');
+    colsInput.value = '8';
+    await colsInput.dispatchEvent('change');
+
+    const gutterInput = h.getEl('opt-grid-gutter');
+    gutterInput.value = '24';
+    await gutterInput.dispatchEvent('change');
+
+    const maxWidthInput = h.getEl('opt-grid-max-width');
+    maxWidthInput.value = '1200';
+    await maxWidthInput.dispatchEvent('change');
+
+    const colorInput = h.getEl('opt-grid-color');
+    colorInput.value = '#10b981';
+    await colorInput.dispatchEvent('change');
+
+    const opacityInput = h.getEl('opt-grid-opacity');
+    opacityInput.value = '0.3';
+    await opacityInput.dispatchEvent('change');
+
+    let savedSettings = h.localStore[STORAGE_KEYS.SETTINGS] as Settings;
+    expect(savedSettings.gridColumns).toBe(8);
+    expect(savedSettings.gridGutter).toBe(24);
+    expect(savedSettings.gridMaxWidth).toBe(1200);
+    expect(savedSettings.gridColor).toBe('#10b981');
+    expect(savedSettings.gridOpacity).toBe(0.3);
+    expect(h.getEl('val-grid-opacity').textContent).toBe('30%');
+
+    // Switch to pixel mode and update pixel step
+    const modeSelect = h.getEl('opt-grid-mode');
+    modeSelect.value = 'pixel';
+    await modeSelect.dispatchEvent('change');
+
+    expect(h.getEl('row-grid-columns').classList.contains('hidden')).toBe(true);
+    expect(h.getEl('row-grid-pixel-step').classList.contains('hidden')).toBe(false);
+
+    const stepInput = h.getEl('opt-grid-pixel-step');
+    stepInput.value = '16';
+    await stepInput.dispatchEvent('change');
+
+    savedSettings = h.localStore[STORAGE_KEYS.SETTINGS] as Settings;
+    expect(savedSettings.gridMode).toBe('pixel');
+    expect(savedSettings.gridPixelStep).toBe(16);
+    await flushAsync();
+  });
 });

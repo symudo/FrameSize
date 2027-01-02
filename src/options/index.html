@@ -21,6 +21,7 @@
       <nav class="nav" id="nav" role="tablist">
         <button type="button" class="nav-item active" data-tab="presets" id="nav-presets" role="tab" aria-selected="true" aria-controls="panel-presets">Presets</button>
         <button type="button" class="nav-item" data-tab="tooltip" id="nav-tooltip" role="tab" aria-selected="false" aria-controls="panel-tooltip">Tooltip</button>
+        <button type="button" class="nav-item" data-tab="overlay" id="nav-overlay" role="tab" aria-selected="false" aria-controls="panel-overlay">Rulers & Grid</button>
         <button type="button" class="nav-item" data-tab="general" id="nav-general" role="tab" aria-selected="false" aria-controls="panel-general">General</button>
         <button type="button" class="nav-item" data-tab="backup" id="nav-backup" role="tab" aria-selected="false" aria-controls="panel-backup">Backup</button>
       </nav>
@@ -107,7 +108,82 @@
         </div>
       </section>
 
-      <!-- Tab 3: General & Shortcuts -->
+      <!-- Tab 3: Rulers & Layout Grid -->
+      <section class="panel" id="panel-overlay" role="tabpanel" aria-labelledby="nav-overlay">
+        <header class="panel-header">
+          <div>
+            <h1 id="heading-overlay">Rulers & Layout Grid</h1>
+            <p class="subtitle" id="subtitle-overlay"></p>
+          </div>
+        </header>
+
+        <div class="card settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-mode" for="opt-grid-mode">Grid Mode</label>
+            </div>
+            <select class="select" id="opt-grid-mode"></select>
+          </div>
+
+          <div class="setting-row" id="row-grid-columns">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-columns" for="opt-grid-columns">Columns</label>
+            </div>
+            <input type="number" class="input num-input" id="opt-grid-columns" min="1" max="24" step="1" />
+          </div>
+
+          <div class="setting-row" id="row-grid-gutter">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-gutter" for="opt-grid-gutter">Gutter Width (px)</label>
+            </div>
+            <input type="number" class="input num-input" id="opt-grid-gutter" min="0" max="128" step="1" />
+          </div>
+
+          <div class="setting-row" id="row-grid-margin">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-margin" for="opt-grid-margin">Outer Margin (px)</label>
+            </div>
+            <input type="number" class="input num-input" id="opt-grid-margin" min="0" max="256" step="1" />
+          </div>
+
+          <div class="setting-row" id="row-grid-max-width">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-max-width" for="opt-grid-max-width">Max Container Width (px)</label>
+              <div class="setting-desc" id="desc-grid-max-width"></div>
+            </div>
+            <input type="number" class="input num-input wide" id="opt-grid-max-width" min="0" max="4096" step="1" aria-describedby="desc-grid-max-width" />
+          </div>
+
+          <div class="setting-row hidden" id="row-grid-pixel-step">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-pixel-step" for="opt-grid-pixel-step">Pixel Step (px)</label>
+            </div>
+            <input type="number" class="input num-input" id="opt-grid-pixel-step" min="4" max="128" step="1" />
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-color" for="opt-grid-color">Grid Color</label>
+            </div>
+            <div class="color-wrap">
+              <input type="color" class="color-input" id="opt-grid-color" />
+              <span class="color-val" id="val-grid-color">#4f46e5</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <label class="setting-title" id="lbl-grid-opacity" for="opt-grid-opacity">Opacity</label>
+            </div>
+            <div class="range-wrap">
+              <input type="range" id="opt-grid-opacity" min="0.05" max="1" step="0.05" />
+              <span class="range-val" id="val-grid-opacity">15%</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Tab 4: General & Shortcuts -->
       <section class="panel" id="panel-general" role="tabpanel" aria-labelledby="nav-general">
         <header class="panel-header">
           <div>
