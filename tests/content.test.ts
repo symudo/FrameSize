@@ -826,6 +826,100 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       })
     );
   });
+
+  it('matches presets with reordered modifiers or platform aliases on first key press', async () => {
+    const initialPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'reordered_preset', shortcut: 'Shift+Alt+R' },
+      { ...makePresets(1)[0], id: 'option_alias_preset', shortcut: 'Option+Shift+1' },
+      { ...makePresets(1)[0], id: 'command_alias_preset', shortcut: 'Command+Shift+2' },
+    ];
+    const initialSettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      enablePageShortcuts: true,
+    };
+
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: initialPresets,
+        [STORAGE_KEYS.SETTINGS]: initialSettings,
+      },
+    });
+
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    vi.resetModules();
+    await import('../src/content/index');
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Alt+Shift+R triggers preset stored with "Shift+Alt+R"
+    const preventDefault1 = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'KeyR',
+      key: 'R',
+      target: null,
+      preventDefault: preventDefault1,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+
+    expect(preventDefault1).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'reordered_preset',
+      })
+    );
+
+    // Alt+Shift+1 triggers preset stored with "Option+Shift+1"
+    mock.sendMessage.mockClear();
+    const preventDefault2 = vi.fn();
+    keydownListeners[0]({
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit1',
+      key: '1',
+      target: null,
+      preventDefault: preventDefault2,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+
+    expect(preventDefault2).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'option_alias_preset',
+      })
+    );
+
+    // Meta+Shift+2 triggers preset stored with "Command+Shift+2"
+    mock.sendMessage.mockClear();
+    const preventDefault3 = vi.fn();
+    keydownListeners[0]({
+      altKey: false,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: true,
+      code: 'Digit2',
+      key: '2',
+      target: null,
+      preventDefault: preventDefault3,
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent);
+
+    expect(preventDefault3).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'command_alias_preset',
+      })
+    );
+  });
 });
 
 interface FakeRect {

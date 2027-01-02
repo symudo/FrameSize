@@ -3,6 +3,7 @@ import { getWindowScreenWorkArea } from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, normalizeShortcutFromEvent } from '../shared/geometry';
 import { createUiIcon } from '../shared/icons';
+import { getShortcutKey } from '../shared/shortcuts';
 import {
   loadAppData,
   sanitizePresets,
@@ -420,9 +421,10 @@ if (
     if (isEditableTarget(ev.target)) return;
 
     const combo = normalizeShortcutFromEvent(ev);
-    if (!combo) return;
+    const comboKey = combo ? getShortcutKey(combo) : undefined;
+    if (!comboKey) return;
 
-    const matched = presets.find((p) => p.shortcut && p.shortcut.toLowerCase() === combo.toLowerCase());
+    const matched = presets.find((p) => getShortcutKey(p.shortcut) === comboKey);
     if (!matched) return;
 
     ev.preventDefault();
