@@ -32,6 +32,7 @@ export type FakeElement = {
   querySelectorAll: ReturnType<typeof vi.fn>;
   setAttribute: ReturnType<typeof vi.fn>;
   getAttribute: ReturnType<typeof vi.fn>;
+  removeAttribute: ReturnType<typeof vi.fn>;
   contains: ReturnType<typeof vi.fn>;
   scrollIntoView: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
@@ -140,6 +141,9 @@ export function createFakeElement(tag = 'div', id = ''): FakeElement {
       attrs.set(k, v);
     }),
     getAttribute: vi.fn((k: string) => attrs.get(k) ?? null),
+    removeAttribute: vi.fn((k: string) => {
+      attrs.delete(k);
+    }),
     contains: vi.fn(() => false),
     scrollIntoView: vi.fn(),
     focus: vi.fn(),

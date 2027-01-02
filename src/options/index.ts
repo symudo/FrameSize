@@ -1,7 +1,7 @@
 import { DEFAULT_PRESETS } from '../shared/defaults';
 import { $, createToastController } from '../shared/dom';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
-import { normalizeShortcutFromEvent } from '../shared/geometry';
+import { MIN_WINDOW_SIZE, normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
 import { reorderItems } from '../shared/reorder';
@@ -206,6 +206,10 @@ function renderI18n(): void {
   $<HTMLButtonElement>('btn-export').textContent = t('exportBtn');
   $<HTMLHeadingElement>('lbl-import-title').textContent = t('importTitle');
   $<HTMLParagraphElement>('desc-import').textContent = t('importDesc');
+  const importModeLegend = document.getElementById('lbl-import-mode');
+  if (importModeLegend) {
+    importModeLegend.textContent = t('importModeLabel');
+  }
   $<HTMLSpanElement>('lbl-import-replace').textContent = t('importModeReplace');
   $<HTMLSpanElement>('lbl-import-merge').textContent = t('importModeMerge');
   $<HTMLButtonElement>('btn-import').textContent = t('importBtn');
@@ -259,6 +263,10 @@ function renderI18n(): void {
   renderIconPicker();
   if (!$<HTMLDivElement>('preset-modal').classList.contains('hidden')) {
     renderModalShortcutStatus();
+    const presetFormError = document.getElementById('preset-form-error');
+    if (presetFormError && !presetFormError.classList.contains('hidden')) {
+      presetFormError.textContent = t('invalidSize');
+    }
   }
 }
 
@@ -941,11 +949,63 @@ function renderModalShortcutStatus(restoreFocusTo: 'save' | 'shortcut' = 'shortc
   }
 }
 
+function clearPresetFormError(): void {
+  const errorEl = document.getElementById('preset-form-error');
+  if (errorEl) {
+    errorEl.textContent = '';
+    errorEl.classList.add('hidden');
+  }
+  const widthInput = document.getElementById('f-width');
+  const heightInput = document.getElementById('f-height');
+  widthInput?.removeAttribute?.('aria-invalid');
+  widthInput?.removeAttribute?.('aria-describedby');
+  heightInput?.removeAttribute?.('aria-invalid');
+  heightInput?.removeAttribute?.('aria-describedby');
+}
+
+function showPresetFormError(message: string): void {
+  const errorEl = document.getElementById('preset-form-error');
+  if (errorEl) {
+    errorEl.textContent = message;
+    errorEl.classList.remove('hidden');
+  }
+  const widthInput = $<HTMLInputElement>('f-width');
+  const heightInput = $<HTMLInputElement>('f-height');
+  const wTrimmed = widthInput.value.trim();
+  const hTrimmed = heightInput.value.trim();
+  const wNum = wTrimmed ? Number(wTrimmed) : null;
+  const hNum = hTrimmed ? Number(hTrimmed) : null;
+  const bothEmpty = wNum === null && hNum === null;
+  const wInvalid = bothEmpty || (wNum !== null && (!Number.isFinite(wNum) || wNum < MIN_WINDOW_SIZE));
+  const hInvalid = bothEmpty || (hNum !== null && (!Number.isFinite(hNum) || hNum < MIN_WINDOW_SIZE));
+
+  if (wInvalid) {
+    widthInput.setAttribute('aria-invalid', 'true');
+    widthInput.setAttribute('aria-describedby', 'preset-form-error');
+  } else {
+    widthInput.removeAttribute?.('aria-invalid');
+    widthInput.removeAttribute?.('aria-describedby');
+  }
+  if (hInvalid) {
+    heightInput.setAttribute('aria-invalid', 'true');
+    heightInput.setAttribute('aria-describedby', 'preset-form-error');
+  } else {
+    heightInput.removeAttribute?.('aria-invalid');
+    heightInput.removeAttribute?.('aria-describedby');
+  }
+
+  const firstInvalid = wInvalid ? widthInput : heightInput;
+  if (typeof firstInvalid.focus === 'function') {
+    firstInvalid.focus();
+  }
+}
+
 function openPresetModal(preset?: Preset): void {
   lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   lastModalPresetId = preset ? preset.id : null;
   editingPresetId = preset ? preset.id : null;
   pendingReassignShortcutKey = null;
+  clearPresetFormError();
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
@@ -974,6 +1034,7 @@ function openPresetModal(preset?: Preset): void {
 }
 
 function closePresetModal(): void {
+  clearPresetFormError();
   $<HTMLDivElement>('preset-modal').classList.add('hidden');
   const layout = document.querySelector<HTMLElement>('.layout');
   if (layout) layout.inert = false;
@@ -1101,6 +1162,9 @@ function bindEvents(): void {
     }
   });
 
+  $<HTMLInputElement>('f-width').addEventListener('input', clearPresetFormError);
+  $<HTMLInputElement>('f-height').addEventListener('input', clearPresetFormError);
+
   $<HTMLFormElement>('preset-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const title = $<HTMLInputElement>('f-title').value.trim();
@@ -1109,9 +1173,10 @@ function bindEvents(): void {
       $<HTMLInputElement>('f-height').value
     );
     if (!parsed) {
-      showToast(t('invalidSize'));
+      showPresetFormError(t('invalidSize'));
       return;
     }
+    clearPresetFormError();
     const { width, height } = parsed;
 
     const alignment = $<HTMLSelectElement>('f-alignment').value as WindowAlignment;

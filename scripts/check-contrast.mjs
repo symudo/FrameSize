@@ -183,6 +183,111 @@ const CHECK_SPECS = [
   },
 ];
 
+function extractTooltipCss(contentTsText) {
+  const match = contentTsText.match(/style\.textContent\s*=\s*`([\s\S]*?)`;/);
+  if (!match) {
+    throw new Error('Could not find tooltip style.textContent block in src/content/index.ts');
+  }
+  return match[1];
+}
+
+function extractCssRuleDeclarations(cssText, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`${escaped}\\s*\\{([\\s\\S]*?)\\}`, 'm');
+  const match = cssText.match(re);
+  if (!match) {
+    throw new Error(`Could not find CSS rule "${selector}" in tooltip stylesheet`);
+  }
+  const decls = {};
+  const declRe = /([a-z-]+)\s*:\s*([^;]+);/gi;
+  let m;
+  while ((m = declRe.exec(match[1])) !== null) {
+    decls[m[1].trim().toLowerCase()] = m[2].trim();
+  }
+  return decls;
+}
+
+function resolveCssValue(raw, hostTokens) {
+  const varMatch = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+  if (varMatch) {
+    const tokenVal = hostTokens[varMatch[1]];
+    if (!tokenVal) {
+      throw new Error(`Missing tooltip host token ${varMatch[1]}`);
+    }
+    return tokenVal;
+  }
+  return raw;
+}
+
+function checkContentTooltipContrast() {
+  const file = 'src/content/index.ts';
+  const fullPath = path.join(ROOT, file);
+  const tsText = fs.readFileSync(fullPath, 'utf8');
+  const cssText = extractTooltipCss(tsText);
+
+  const hostMatch = cssText.match(/:host\s*\{([\s\S]*?)\}/m);
+  const hostTokens = hostMatch ? extractTokensFromBlock(hostMatch[1]) : {};
+  const tooltipFailures = [...checkUndefinedCustomProperties(file, cssText, hostTokens)];
+
+  const tipRule = extractCssRuleDeclarations(cssText, '.fs-tip');
+  const labelRule = extractCssRuleDeclarations(cssText, '.fs-label');
+  const valRule = extractCssRuleDeclarations(cssText, '.fs-val');
+  const primaryValRule = extractCssRuleDeclarations(cssText, '.fs-val.primary');
+  const bpRule = extractCssRuleDeclarations(cssText, '.fs-bp');
+  const overflowRule = extractCssRuleDeclarations(cssText, '.fs-overflow');
+
+  const tipBg = resolveCssValue(tipRule.background, hostTokens);
+  const tooltipPairs = [
+    { label: '.fs-tip text on .fs-tip bg', fg: resolveCssValue(tipRule.color, hostTokens), bg: tipBg, min: 4.5 },
+    { label: '.fs-label on .fs-tip bg', fg: resolveCssValue(labelRule.color, hostTokens), bg: tipBg, min: 4.5 },
+    { label: '.fs-val on .fs-tip bg', fg: resolveCssValue(valRule.color, hostTokens), bg: tipBg, min: 4.5 },
+    {
+      label: '.fs-val.primary on .fs-tip bg',
+      fg: resolveCssValue(primaryValRule.color, hostTokens),
+      bg: tipBg,
+      min: 4.5,
+    },
+    {
+      label: '.fs-bp on .fs-bp bg over .fs-tip bg',
+      fg: resolveCssValue(bpRule.color, hostTokens),
+      bg: { color: resolveCssValue(bpRule.background, hostTokens), over: tipBg },
+      min: 4.5,
+    },
+    {
+      label: '.fs-overflow on .fs-overflow bg over .fs-tip bg',
+      fg: resolveCssValue(overflowRule.color, hostTokens),
+      bg: { color: resolveCssValue(overflowRule.background, hostTokens), over: tipBg },
+      min: 4.5,
+    },
+  ];
+
+  const hostPages = ['#ffffff', '#000000'];
+  let checks = 0;
+
+  for (const pageBg of hostPages) {
+    const pageColor = parseColor(pageBg);
+    for (const pair of tooltipPairs) {
+      checks += 1;
+      const fg = parseColor(pair.fg);
+      let effectiveBg;
+      if (typeof pair.bg === 'string') {
+        effectiveBg = compositeOver(parseColor(pair.bg), pageColor);
+      } else {
+        const baseOverPage = compositeOver(parseColor(pair.bg.over), pageColor);
+        effectiveBg = compositeOver(parseColor(pair.bg.color), baseOverPage);
+      }
+      const ratio = contrastRatio(fg, effectiveBg);
+      if (ratio < pair.min) {
+        tooltipFailures.push(
+          `${file} [over ${pageBg}] ${pair.label}: ${ratio.toFixed(2)}:1 < ${pair.min.toFixed(1)}:1`
+        );
+      }
+    }
+  }
+
+  return { checks, failures: tooltipFailures };
+}
+
 let totalChecks = 0;
 const failures = [];
 
@@ -207,6 +312,10 @@ for (const spec of CHECK_SPECS) {
     }
   }
 }
+
+const tooltipResult = checkContentTooltipContrast();
+totalChecks += tooltipResult.checks;
+failures.push(...tooltipResult.failures);
 
 if (failures.length > 0) {
   console.error(`Contrast check failed (${failures.length} issue(s) across ${totalChecks} checks):`);

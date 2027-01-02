@@ -170,7 +170,7 @@ if (
         gap: 10px;
         padding: 8px 13px;
         border-radius: 10px;
-        background: rgba(15, 17, 23, 0.86);
+        background: rgba(15, 17, 23, 0.92);
         color: #f8fafc;
         border: 1px solid rgba(255, 255, 255, 0.14);
         box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2);
@@ -213,7 +213,7 @@ if (
         color: #ffffff;
       }
       .fs-val.primary {
-        color: #818cf8;
+        color: #a5b4fc;
       }
       .fs-bp {
         padding: 1px 5px;

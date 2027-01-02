@@ -198,16 +198,19 @@
         <div class="card backup-card">
           <h2 id="lbl-import-title">Import JSON</h2>
           <p class="setting-desc" id="desc-import"></p>
-          <div class="import-controls">
-            <label class="radio-pill">
-              <input type="radio" name="import-mode" value="replace" checked />
-              <span id="lbl-import-replace">Replace</span>
-            </label>
-            <label class="radio-pill">
-              <input type="radio" name="import-mode" value="merge" />
-              <span id="lbl-import-merge">Merge</span>
-            </label>
-          </div>
+          <fieldset class="import-controls">
+            <legend class="import-controls-legend" id="lbl-import-mode">Import mode</legend>
+            <div class="import-controls-options">
+              <label class="radio-pill">
+                <input type="radio" name="import-mode" value="replace" checked />
+                <span id="lbl-import-replace">Replace</span>
+              </label>
+              <label class="radio-pill">
+                <input type="radio" name="import-mode" value="merge" />
+                <span id="lbl-import-merge">Merge</span>
+              </label>
+            </div>
+          </fieldset>
           <div>
             <input type="file" id="file-import" accept=".json,application/json" hidden />
             <button type="button" class="btn-secondary" id="btn-import">Choose JSON File</button>
@@ -240,6 +243,7 @@
           </div>
         </div>
         <p class="field-hint" id="lbl-f-blank-hint"></p>
+        <div class="form-error hidden" id="preset-form-error" role="alert"></div>
 
         <div class="field-row">
           <div class="field">

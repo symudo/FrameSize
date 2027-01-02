@@ -691,8 +691,57 @@ function bindEvents(): void {
 
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
+  const customFormError = document.getElementById('custom-form-error');
   bindStepKeys(wInput);
   bindStepKeys(hInput);
+
+  const clearCustomFormError = (): void => {
+    if (customFormError) {
+      customFormError.textContent = '';
+      customFormError.classList.add('hidden');
+    }
+    wInput.removeAttribute?.('aria-invalid');
+    wInput.removeAttribute?.('aria-describedby');
+    hInput.removeAttribute?.('aria-invalid');
+    hInput.removeAttribute?.('aria-describedby');
+  };
+
+  const showCustomFormError = (message: string): void => {
+    if (customFormError) {
+      customFormError.textContent = message;
+      customFormError.classList.remove('hidden');
+    }
+    const wTrimmed = wInput.value.trim();
+    const hTrimmed = hInput.value.trim();
+    const wNum = wTrimmed ? Number(wTrimmed) : null;
+    const hNum = hTrimmed ? Number(hTrimmed) : null;
+    const bothEmpty = wNum === null && hNum === null;
+    const wInvalid = bothEmpty || (wNum !== null && (!Number.isFinite(wNum) || wNum < MIN_WINDOW_SIZE));
+    const hInvalid = bothEmpty || (hNum !== null && (!Number.isFinite(hNum) || hNum < MIN_WINDOW_SIZE));
+
+    if (wInvalid) {
+      wInput.setAttribute('aria-invalid', 'true');
+      wInput.setAttribute('aria-describedby', 'custom-form-error');
+    } else {
+      wInput.removeAttribute?.('aria-invalid');
+      wInput.removeAttribute?.('aria-describedby');
+    }
+    if (hInvalid) {
+      hInput.setAttribute('aria-invalid', 'true');
+      hInput.setAttribute('aria-describedby', 'custom-form-error');
+    } else {
+      hInput.removeAttribute?.('aria-invalid');
+      hInput.removeAttribute?.('aria-describedby');
+    }
+
+    const firstInvalid = wInvalid ? wInput : hInput;
+    if (typeof firstInvalid.focus === 'function') {
+      firstInvalid.focus();
+    }
+  };
+
+  wInput.addEventListener('input', clearCustomFormError);
+  hInput.addEventListener('input', clearCustomFormError);
 
   // 键盘流：未聚焦输入框时可用 ↑ / ↓ 在预设按钮间移动真实 DOM 焦点，Enter / Space 由原生 button 触发
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -730,9 +779,10 @@ function bindEvents(): void {
     ev.preventDefault();
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showToast(t('invalidSize'));
+      showCustomFormError(t('invalidSize'));
       return;
     }
+    clearCustomFormError();
     try {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
@@ -759,9 +809,10 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btn-save-custom').addEventListener('click', async () => {
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showToast(t('invalidSize'));
+      showCustomFormError(t('invalidSize'));
       return;
     }
+    clearCustomFormError();
     await saveNewPreset(parsed.width, parsed.height, customTarget);
   });
 }
