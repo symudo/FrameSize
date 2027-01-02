@@ -7,6 +7,7 @@ import {
   getBreakpointBadge,
   isValidWorkArea,
   normalizeShortcutFromEvent,
+  normalizeShortcutString,
   resolveDisplayWorkAreaForWindow,
 } from '../src/shared/geometry';
 
@@ -161,6 +162,68 @@ describe('geometry', () => {
         code: 'KeyK',
       })
     ).toBe('Ctrl+Shift+K');
+  });
+
+  it('normalizes shortcut strings across macOS glyphs, Firefox aliases, and reordered modifiers', () => {
+    // macOS Chromium compact Unicode glyphs
+    expect(normalizeShortcutString('⌥⇧R')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('⌘⇧1')).toBe('Meta+Shift+1');
+    expect(normalizeShortcutString('⌃⌥K')).toBe('Ctrl+Alt+K');
+    expect(normalizeShortcutString('⇧⌥r')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('⌃⌘⌥⇧r')).toBe('Ctrl+Meta+Alt+Shift+R');
+    expect(normalizeShortcutString('⌥ ⇧ R')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('⌘+')).toBe('Meta++');
+
+    // macOS key glyphs
+    expect(normalizeShortcutString('⌥⇧␣')).toBe('Alt+Shift+Space');
+    expect(normalizeShortcutString('⌘↑')).toBe('Meta+ArrowUp');
+    expect(normalizeShortcutString('⌘↓')).toBe('Meta+ArrowDown');
+    expect(normalizeShortcutString('⌘←')).toBe('Meta+ArrowLeft');
+    expect(normalizeShortcutString('⌘→')).toBe('Meta+ArrowRight');
+    expect(normalizeShortcutString('⌘↩')).toBe('Meta+Enter');
+    expect(normalizeShortcutString('⌘⇥')).toBe('Meta+Tab');
+    expect(normalizeShortcutString('⌘⌫')).toBe('Meta+Backspace');
+    expect(normalizeShortcutString('⌘⌦')).toBe('Meta+Delete');
+    expect(normalizeShortcutString('⌘⎋')).toBe('Meta+Escape');
+
+    // Firefox / platform aliases and reordered / duplicated modifiers
+    expect(normalizeShortcutString('Shift+Alt+r')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('Command+Shift+1')).toBe('Meta+Shift+1');
+    expect(normalizeShortcutString('MacCtrl+Option+K')).toBe('Ctrl+Alt+K');
+    expect(normalizeShortcutString('Control+Cmd+Opt+Shift+a')).toBe('Ctrl+Meta+Alt+Shift+A');
+    expect(normalizeShortcutString('Super+space')).toBe('Meta+Space');
+    expect(normalizeShortcutString('Alt+Alt+Shift+r')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('⌥+⇧+r')).toBe('Alt+Shift+R');
+    expect(normalizeShortcutString('Ctrl++')).toBe('Ctrl++');
+
+    // Function keys (including Shift-only F1-F12)
+    expect(normalizeShortcutString('Shift+f1')).toBe('Shift+F1');
+    expect(normalizeShortcutString('⇧F12')).toBe('Shift+F12');
+    expect(normalizeShortcutString('⌥⇧F5')).toBe('Alt+Shift+F5');
+  });
+
+  it('rejects invalid shortcut strings consistently with normalizeShortcutFromEvent', () => {
+    expect(normalizeShortcutString(undefined)).toBeUndefined();
+    expect(normalizeShortcutString('')).toBeUndefined();
+    expect(normalizeShortcutString('   ')).toBeUndefined();
+    expect(normalizeShortcutString('R')).toBeUndefined();
+    expect(normalizeShortcutString('F1')).toBeUndefined();
+    expect(normalizeShortcutString('Ctrl')).toBeUndefined();
+    expect(normalizeShortcutString('Alt+Shift')).toBeUndefined();
+    expect(normalizeShortcutString('⌥⇧')).toBeUndefined();
+    expect(normalizeShortcutString('⌥⇧⌘')).toBeUndefined();
+    expect(normalizeShortcutString('Ctrl+')).toBeUndefined();
+    expect(normalizeShortcutString('+Ctrl+R')).toBeUndefined();
+    expect(normalizeShortcutString('Ctrl++R')).toBeUndefined();
+    expect(normalizeShortcutString('Foo+R')).toBeUndefined();
+    expect(normalizeShortcutString('Alt+Unknown+R')).toBeUndefined();
+    expect(normalizeShortcutString('Alt+Shift+A+B')).toBeUndefined();
+    expect(normalizeShortcutString('Shift+A')).toBeUndefined();
+    expect(normalizeShortcutString('⇧R')).toBeUndefined();
+    expect(normalizeShortcutString('Shift+Space')).toBeUndefined();
+    expect(normalizeShortcutString('Ctrl+Dead')).toBeUndefined();
+    expect(normalizeShortcutString('Ctrl+Unidentified')).toBeUndefined();
+    expect(normalizeShortcutString('⌥⇧AB')).toBeUndefined();
   });
 
   it('computes auto-zoom fit for oversized viewports on high-DPI screens', () => {

@@ -178,6 +178,31 @@ describe('storage import/export', () => {
     expect(() => parseImportedConfig('{bad json')).toThrow('INVALID_JSON');
     expect(() => parseImportedConfig(JSON.stringify({ presets: [] }))).toThrow('EMPTY_PRESETS');
   });
+
+  it('canonicalizes imported preset shortcuts with reordered modifiers, aliases, and macOS glyphs', () => {
+    const imported = JSON.stringify({
+      presets: [
+        { id: 'p1', title: 'Reordered', width: 1280, height: 720, shortcut: 'Shift+Alt+r' },
+        { id: 'p2', title: 'Option Alias', width: 1440, height: 900, shortcut: 'Option+Shift+1' },
+        { id: 'p3', title: 'Firefox Command', width: 1024, height: 768, shortcut: 'Command+Shift+2' },
+        { id: 'p4', title: 'Firefox MacCtrl', width: 800, height: 600, shortcut: 'MacCtrl+Option+K' },
+        { id: 'p5', title: 'macOS Glyph', width: 390, height: 844, shortcut: '⌥⇧Z' },
+        { id: 'p6', title: 'Invalid Shift Only', width: 375, height: 667, shortcut: 'Shift+A' },
+        { id: 'p7', title: 'Unknown Modifier', width: 360, height: 640, shortcut: 'Foo+R' },
+      ],
+    });
+
+    const parsed = parseImportedConfig(imported);
+    expect(parsed.presets.map((p) => p.shortcut)).toEqual([
+      'Alt+Shift+R',
+      'Alt+Shift+1',
+      'Meta+Shift+2',
+      'Ctrl+Alt+K',
+      'Alt+Shift+Z',
+      undefined,
+      undefined,
+    ]);
+  });
 });
 
 describe('storage sync quota fallback', () => {

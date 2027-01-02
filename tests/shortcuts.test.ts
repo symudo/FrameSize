@@ -25,10 +25,17 @@ function makePreset(id: string, title: string, shortcut?: string): Preset {
 }
 
 describe('shared shortcut diagnostics', () => {
-  it('normalizes shortcut keys case-insensitively', () => {
+  it('normalizes shortcut keys case-insensitively and across platform aliases and glyphs', () => {
     expect(getShortcutKey('Alt+Shift+R')).toBe('alt+shift+r');
     expect(getShortcutKey('  alt + shift + r  ')).toBe('alt+shift+r');
+    expect(getShortcutKey('Shift+Alt+r')).toBe('alt+shift+r');
+    expect(getShortcutKey('⌥⇧R')).toBe('alt+shift+r');
+    expect(getShortcutKey('Option+Shift+R')).toBe('alt+shift+r');
+    expect(getShortcutKey('⌘⇧1')).toBe('meta+shift+1');
+    expect(getShortcutKey('Command+Shift+1')).toBe('meta+shift+1');
+    expect(getShortcutKey('MacCtrl+Option+K')).toBe('ctrl+alt+k');
     expect(getShortcutKey('SingleKey')).toBeUndefined();
+    expect(getShortcutKey('Shift+R')).toBeUndefined();
     expect(getShortcutKey('')).toBeUndefined();
   });
 
@@ -197,6 +204,79 @@ describe('shared shortcut diagnostics', () => {
       getAll: vi.fn().mockRejectedValue(new Error('not supported')),
     });
     expect(fallbackOnError).toEqual(DEFAULT_BROWSER_COMMANDS);
+  });
+
+  it('loads macOS Chromium glyph commands and Firefox macOS alias commands and detects conflicts', async () => {
+    const macChromiumCommands = await loadBrowserCommandShortcuts({
+      getAll: vi.fn().mockResolvedValue([
+        { name: 'rotate-window', description: 'Rotate window', shortcut: '⌥⇧R' },
+        { name: 'apply-preset-1', description: 'Apply Preset #1', shortcut: '⌘⇧1' },
+        { name: 'center-window', description: 'Center window', shortcut: '⌃⌥K' },
+        { name: 'unassigned', description: 'Unassigned', shortcut: '' },
+      ]),
+    });
+    expect(macChromiumCommands).toEqual([
+      { name: 'rotate-window', description: 'Rotate window', shortcut: 'Alt+Shift+R' },
+      { name: 'apply-preset-1', description: 'Apply Preset #1', shortcut: 'Meta+Shift+1' },
+      { name: 'center-window', description: 'Center window', shortcut: 'Ctrl+Alt+K' },
+    ]);
+
+    const firefoxMacCommands = await loadBrowserCommandShortcuts({
+      getAll: vi.fn().mockResolvedValue([
+        { name: 'rotate-window', description: 'Rotate window', shortcut: 'Command+Shift+R' },
+        { name: 'undo-resize', description: 'Undo resize', shortcut: 'MacCtrl+Option+K' },
+      ]),
+    });
+    expect(firefoxMacCommands).toEqual([
+      { name: 'rotate-window', description: 'Rotate window', shortcut: 'Meta+Shift+R' },
+      { name: 'undo-resize', description: 'Undo resize', shortcut: 'Ctrl+Alt+K' },
+    ]);
+
+    const presets = [
+      makePreset('p1', 'Rotate', 'Shift+Alt+r'),
+      makePreset('p2', 'Cmd One', 'Command+Shift+1'),
+      makePreset('p3', 'Duplicate Reordered', 'Option+Shift+R'),
+      makePreset('p4', 'Custom', 'Shift+Ctrl+2'),
+      makePreset('p5', 'Custom Dup', 'Control+Shift+2'),
+    ];
+
+    const diagnostics = diagnosePresetShortcuts(presets, {
+      enablePageShortcuts: true,
+      commands: macChromiumCommands,
+    });
+
+    expect(diagnostics.get('p1')?.shortcut).toBe('Alt+Shift+R');
+    expect(diagnostics.get('p1')?.status).toBe('conflict');
+    expect(diagnostics.get('p1')?.conflict).toEqual({
+      kind: 'browser-command',
+      command: { name: 'rotate-window', description: 'Rotate window', shortcut: 'Alt+Shift+R' },
+    });
+
+    expect(diagnostics.get('p2')?.shortcut).toBe('Meta+Shift+1');
+    expect(diagnostics.get('p2')?.status).toBe('conflict');
+    expect(diagnostics.get('p2')?.conflict?.kind).toBe('browser-command');
+
+    expect(diagnostics.get('p3')?.status).toBe('conflict');
+    expect(diagnostics.get('p3')?.conflict?.kind).toBe('browser-command');
+
+    expect(diagnostics.get('p4')?.status).toBe('active');
+    expect(diagnostics.get('p5')?.status).toBe('conflict');
+    expect(diagnostics.get('p5')?.conflict).toEqual({
+      kind: 'duplicate-preset',
+      conflictingPresetId: 'p4',
+      conflictingPresetTitle: 'Custom',
+    });
+
+    const firefoxDraft = evaluateDraftShortcut('⌘⇧R', presets, {
+      editingPresetId: null,
+      enablePageShortcuts: true,
+      commands: firefoxMacCommands,
+    });
+    expect(firefoxDraft.shortcut).toBe('Meta+Shift+R');
+    expect(firefoxDraft.conflict).toEqual({
+      kind: 'browser-command',
+      command: { name: 'rotate-window', description: 'Rotate window', shortcut: 'Meta+Shift+R' },
+    });
   });
 
   it('formats localized tooltips cleanly in both en and zh locales', () => {
