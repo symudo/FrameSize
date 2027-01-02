@@ -1472,7 +1472,7 @@ describe('popup custom form submission and preset button clicks', () => {
     });
   });
 
-  it('shows invalidSize toast and skips APPLY_RESIZE when #custom-form inputs are invalid', async () => {
+  it('shows persistent inline error and skips APPLY_RESIZE when #custom-form inputs are invalid', async () => {
     const env = createPopupEnv({
       settings: { ...DEFAULT_SETTINGS, language: 'en' },
     });
@@ -1489,8 +1489,12 @@ describe('popup custom form submission and preset button clicks', () => {
 
     expect(preventDefault).toHaveBeenCalledTimes(1);
     expect(env.spies.sendMessage).toHaveBeenCalledTimes(callsBefore);
-    expect(env.getEl('toast').textContent).toBe(createTranslator('en')('invalidSize'));
-    expect(env.getEl('toast').classList.contains('show')).toBe(true);
+    expect(env.getEl('custom-form-error').textContent).toBe(createTranslator('en')('invalidSize'));
+    expect(env.getEl('custom-form-error').classList.contains('hidden')).toBe(false);
+    expect(env.getEl('input-width').getAttribute('aria-invalid')).toBe('true');
+    expect(env.getEl('input-height').getAttribute('aria-invalid')).toBeNull();
+    expect(env.getEl('toast').textContent).toBe('');
+    expect(env.getEl('toast').classList.contains('show')).toBe(false);
   });
 
   it('shows an error toast when #custom-form APPLY_RESIZE fails', async () => {
