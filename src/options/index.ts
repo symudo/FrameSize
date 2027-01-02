@@ -3,7 +3,13 @@ import { $, createToastController } from '../shared/dom';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
-import { createDeviceIcon, createUiIcon, setIconContent } from '../shared/icons';
+import { createDeviceIcon, createUiIcon, setIconContent, type UiIconName } from '../shared/icons';
+import {
+  applyTheme,
+  toggleThemeSetting,
+  watchSystemTheme,
+  type EffectiveTheme,
+} from '../shared/theme';
 import { reorderItems } from '../shared/reorder';
 import {
   countShortcutConflicts,
@@ -43,6 +49,7 @@ import type {
   Preset,
   ResizeTarget,
   Settings,
+  ThemeSetting,
   TooltipDisplayMode,
   TooltipPosition,
   WindowAlignment,
@@ -62,8 +69,61 @@ let activeWriteCount = 0;
 let browserCommands: BrowserCommandShortcut[] = DEFAULT_BROWSER_COMMANDS.map((cmd) => ({ ...cmd }));
 let pendingReassignShortcutKey: string | null = null;
 let isRefreshingCommands = false;
+let currentEffectiveTheme: EffectiveTheme = 'light';
+let activeTabName = 'presets';
 
 const showToast = createToastController('toast', 2400);
+
+function getHeaderTitleForTab(tabName: string): string {
+  switch (tabName) {
+    case 'tooltip':
+      return t('tooltipSectionTitle');
+    case 'general':
+      return t('generalSectionTitle');
+    case 'backup':
+      return t('backupSectionTitle');
+    default:
+      return t('navPresets');
+  }
+}
+
+function syncHeaderbarTitle(): void {
+  const titleEl = document.getElementById('headerbar-title');
+  if (titleEl) {
+    titleEl.textContent = getHeaderTitleForTab(activeTabName);
+  }
+  const subtitleEl = document.getElementById('headerbar-subtitle');
+  if (subtitleEl) {
+    subtitleEl.textContent = 'FrameSize';
+  }
+}
+
+function syncThemeUI(): void {
+  currentEffectiveTheme = applyTheme(settings?.theme ?? 'system');
+  const toggleBtn = document.getElementById('btn-theme-toggle') as HTMLButtonElement | null;
+  if (toggleBtn) {
+    const isDark = currentEffectiveTheme === 'dark';
+    setIconContent(toggleBtn, createUiIcon(isDark ? 'sun' : 'moon'));
+    const label = isDark ? t('toggleThemeToLight') : t('toggleThemeToDark');
+    toggleBtn.setAttribute('aria-label', label);
+    toggleBtn.title = label;
+  }
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.theme-seg-btn')) {
+    const mode = btn.dataset.themeMode as ThemeSetting | undefined;
+    const isActive = mode === (settings?.theme ?? 'system');
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
+  }
+}
+
+function renderSettingRowIcons(): void {
+  for (const slot of document.querySelectorAll<HTMLElement>('.setting-icon[data-row-icon]')) {
+    const iconName = slot.dataset.rowIcon as UiIconName | undefined;
+    if (iconName) {
+      setIconContent(slot, createUiIcon(iconName));
+    }
+  }
+}
 
 function isPresetModalOpen(): boolean {
   return (
@@ -117,6 +177,8 @@ function renderI18n(): void {
   $<HTMLButtonElement>('nav-tooltip').textContent = t('navTooltip');
   $<HTMLButtonElement>('nav-general').textContent = t('navGeneral');
   $<HTMLButtonElement>('nav-backup').textContent = t('navBackup');
+  syncHeaderbarTitle();
+  renderSettingRowIcons();
 
   $<HTMLHeadingElement>('heading-presets').textContent = t('navPresets');
   $<HTMLParagraphElement>('subtitle-drag').textContent = t('dragToReorder');
@@ -172,6 +234,16 @@ function renderI18n(): void {
 
   // General section
   $<HTMLHeadingElement>('heading-general').textContent = t('generalSectionTitle');
+  const lblTheme = document.getElementById('lbl-theme');
+  if (lblTheme) lblTheme.textContent = t('themeLabel');
+  const descTheme = document.getElementById('desc-theme');
+  if (descTheme) descTheme.textContent = t('themeDesc');
+  const optThemeSystem = document.getElementById('opt-theme-system');
+  if (optThemeSystem) optThemeSystem.textContent = t('themeSystem');
+  const optThemeLight = document.getElementById('opt-theme-light');
+  if (optThemeLight) optThemeLight.textContent = t('themeLight');
+  const optThemeDark = document.getElementById('opt-theme-dark');
+  if (optThemeDark) optThemeDark.textContent = t('themeDark');
   $<HTMLLabelElement>('lbl-close-popup').textContent = t('closePopupLabel');
   $<HTMLDivElement>('desc-close-popup').textContent = t('closePopupDesc');
   $<HTMLLabelElement>('lbl-sync-enabled').textContent = t('syncEnabledLabel');
@@ -304,6 +376,7 @@ function syncSettingsControls(): void {
   $<HTMLInputElement>('opt-page-shortcuts').checked = settings.enablePageShortcuts;
   $<HTMLInputElement>('opt-auto-zoom').checked = settings.autoZoomOversized;
   $<HTMLSelectElement>('opt-language').value = settings.language;
+  syncThemeUI();
 
   for (const cell of document.querySelectorAll<HTMLButtonElement>('.pos-cell')) {
     const isSelected = cell.dataset.pos === settings.tooltipPosition;
@@ -1002,6 +1075,7 @@ function closePresetModal(): void {
 function activateTab(tabName: string): void {
   const validTab = document.querySelector<HTMLButtonElement>(`.nav-item[data-tab="${tabName}"]`);
   if (!validTab) return;
+  activeTabName = tabName;
   for (const b of document.querySelectorAll<HTMLButtonElement>('.nav-item')) {
     const isActive = b === validTab;
     b.classList.toggle('active', isActive);
@@ -1010,6 +1084,7 @@ function activateTab(tabName: string): void {
   for (const p of document.querySelectorAll<HTMLElement>('.panel')) {
     p.classList.toggle('active', p.id === `panel-${tabName}`);
   }
+  syncHeaderbarTitle();
 }
 
 function bindEvents(): void {
@@ -1254,6 +1329,22 @@ function bindEvents(): void {
     await persistSettings((current) => ({ ...current, language: nextLanguage }));
   });
 
+  const themeToggleBtn = document.getElementById('btn-theme-toggle');
+  if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', async () => {
+      const nextTheme = toggleThemeSetting(currentEffectiveTheme);
+      await persistSettings((current) => ({ ...current, theme: nextTheme }), false);
+    });
+  }
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('.theme-seg-btn')) {
+    btn.addEventListener('click', async () => {
+      const nextTheme = btn.dataset.themeMode as ThemeSetting | undefined;
+      if (!nextTheme || nextTheme === settings.theme) return;
+      await persistSettings((current) => ({ ...current, theme: nextTheme }));
+    });
+  }
+
   $<HTMLButtonElement>('btn-open-shortcuts').addEventListener('click', () => {
     void ext.tabs.create({ url: getShortcutsPageUrl() });
   });
@@ -1374,6 +1465,13 @@ export async function init(): Promise<void> {
   syncSettingsControls();
   renderPresetTable();
   bindEvents();
+
+  watchSystemTheme(
+    () => settings?.theme ?? 'system',
+    () => {
+      syncThemeUI();
+    }
+  );
 
   if (ext.storage?.onChanged) {
     ext.storage.onChanged.addListener((changes, areaName) => {

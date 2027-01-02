@@ -13,6 +13,7 @@ export type TooltipPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'to
 export type TooltipDisplayMode = 'both' | 'viewport' | 'window';
 export type BreakpointPreset = 'tailwind' | 'bootstrap' | 'off';
 export type LanguageSetting = 'auto' | 'zh' | 'en';
+export type ThemeSetting = 'system' | 'light' | 'dark';
 
 export interface Preset {
   id: string;
@@ -38,6 +39,7 @@ export interface Settings {
   enablePageShortcuts: boolean;
   autoZoomOversized: boolean; // 目标 Viewport 超出当前屏幕可用尺寸时自动降低页面 Zoom 以精准模拟
   language: LanguageSetting;
+  theme: ThemeSetting;
 }
 
 export interface ScreenWorkArea {
