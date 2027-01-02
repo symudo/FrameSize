@@ -189,7 +189,8 @@ export function collectOverflowingElements(
     visibleFlow: RectBounds | null,
     visibleAbs: RectBounds | null,
     visibleFixed: RectBounds | null,
-    inFixedContainingBlock: boolean
+    inFixedContainingBlock: boolean,
+    insideViewportFixed: boolean
   ): void => {
     if (el.id === TOOLTIP_HOST_ID) return;
 
@@ -206,6 +207,8 @@ export function collectOverflowingElements(
 
     const isFixed = style.position === 'fixed';
     const isAbsolute = style.position === 'absolute';
+    const isViewportFixed =
+      insideViewportFixed || (isFixed && !inFixedContainingBlock && style.display !== 'contents');
     const isClippedByAncestor = isFixed
       ? clippedFixed
       : isAbsolute
@@ -235,7 +238,6 @@ export function collectOverflowingElements(
           if (!anyInViewport && isRectIntersecting(measuredRect, currentVisibleBounds)) {
             anyInViewport = true;
           }
-          const isViewportFixed = isFixed && !inFixedContainingBlock;
           if (!isViewportFixed && firstScrollableMatch === null) {
             firstScrollableMatch = el;
           }
@@ -287,7 +289,8 @@ export function collectOverflowingElements(
           nextVisibleFlow,
           nextVisibleAbs,
           nextVisibleFixed,
-          nextInFixedContainingBlock
+          nextInFixedContainingBlock,
+          isViewportFixed
         );
       }
     }
@@ -303,7 +306,8 @@ export function collectOverflowingElements(
           nextVisibleFlow,
           nextVisibleAbs,
           nextVisibleFixed,
-          nextInFixedContainingBlock
+          nextInFixedContainingBlock,
+          isViewportFixed
         );
       }
     }
@@ -320,6 +324,7 @@ export function collectOverflowingElements(
         initialVisibleBounds,
         initialVisibleBounds,
         initialVisibleBounds,
+        false,
         false
       );
     }

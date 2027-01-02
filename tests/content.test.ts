@@ -1790,6 +1790,66 @@ describe('content overflow detection & highlighting', () => {
     expect(fixedFirst.scrollIntoView).not.toHaveBeenCalled();
     expect(flowSecond.scrollIntoView).toHaveBeenCalledTimes(1);
 
+    // A position: static overflowing descendant inside a viewport-fixed container is also skipped
+    // for scrollIntoView (even when the fixed container itself does not overflow)
+    const staticInFixed = new FakeNode({
+      rect: { left: 1050, right: 1250, top: 1000, bottom: 1060, width: 200, height: 60 },
+      style: { position: 'static' },
+    });
+    const fixedWrapper = new FakeNode({
+      rect: { left: 0, right: 200, top: 1000, bottom: 1060, width: 200, height: 60 },
+      style: { position: 'fixed' },
+      children: [staticInFixed],
+    });
+    const normalAfterFixedWrapper = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1300, bottom: 1360, width: 1250, height: 60 },
+    });
+    const fixedDescendantEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [fixedWrapper, normalAfterFixedWrapper],
+    });
+    const fixedDescendantHighlighter = createOverflowHighlighter({
+      doc: fixedDescendantEnv.doc,
+      win: fixedDescendantEnv.win,
+    });
+    expect(fixedDescendantHighlighter.toggle()).toBe(true);
+    expect(fixedDescendantHighlighter.getMatchCount()).toBe(2);
+    expect(staticInFixed.getAttribute(OVERFLOW_ATTR)).toBe('true');
+    expect(staticInFixed.scrollIntoView).not.toHaveBeenCalled();
+    expect(normalAfterFixedWrapper.scrollIntoView).toHaveBeenCalledTimes(1);
+
+    // Conversely, a position: static overflowing descendant inside a fixed container that is itself
+    // inside a fixed containing block (e.g. transform) scrolls with the page and remains scrollable
+    const staticInTransformedFixed = new FakeNode({
+      rect: { left: 0, right: 1250, top: 1400, bottom: 1460, width: 1250, height: 60 },
+      style: { position: 'static' },
+    });
+    const fixedInTransform = new FakeNode({
+      rect: { left: 0, right: 200, top: 1400, bottom: 1460, width: 200, height: 60 },
+      style: { position: 'fixed' },
+      children: [staticInTransformedFixed],
+    });
+    const transformAncestor = new FakeNode({
+      rect: { left: 0, right: 1000, top: 1400, bottom: 1460, width: 1000, height: 60 },
+      style: { transform: 'translateZ(0)' },
+      children: [fixedInTransform],
+    });
+    const transformedFixedEnv = createFakeEnv({
+      clientWidth: 1000,
+      innerHeight: 800,
+      scrollWidth: 1250,
+      bodyChildren: [transformAncestor],
+    });
+    const transformedFixedHighlighter = createOverflowHighlighter({
+      doc: transformedFixedEnv.doc,
+      win: transformedFixedEnv.win,
+    });
+    expect(transformedFixedHighlighter.toggle()).toBe(true);
+    expect(transformedFixedHighlighter.getMatchCount()).toBe(1);
+    expect(staticInTransformedFixed.scrollIntoView).toHaveBeenCalledTimes(1);
+
     // 3. Nested vertical scroll container clips child below its bottom (200px) even though top (350px) < innerHeight (800px)
     const clippedInNestedScroll = new FakeNode({
       rect: { left: 0, right: 1250, top: 350, bottom: 400, width: 1250, height: 50 },
