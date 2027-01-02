@@ -4,220 +4,261 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FrameSize Settings</title>
+  <script src="../shared/theme-init.js"></script>
   <link rel="stylesheet" href="../shared/a11y.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="layout">
-    <aside class="sidebar">
-      <div class="brand">
-        <span class="brand-icon" id="brand-icon"></span>
-        <div>
-          <div class="brand-name">FrameSize</div>
-          <div class="brand-ver" id="brand-ver">v2.0.0</div>
+  <div class="window-shell">
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-headerbar">
+          <div class="brand">
+            <span class="brand-icon" id="brand-icon"></span>
+            <div class="brand-text">
+              <div class="brand-name">FrameSize</div>
+              <div class="brand-ver" id="brand-ver">v2.1.0</div>
+            </div>
+          </div>
         </div>
+
+        <nav class="nav" id="nav" role="tablist">
+          <button type="button" class="nav-item active" data-tab="presets" id="nav-presets" role="tab" aria-selected="true" aria-controls="panel-presets">Presets</button>
+          <button type="button" class="nav-item" data-tab="tooltip" id="nav-tooltip" role="tab" aria-selected="false" aria-controls="panel-tooltip">Tooltip</button>
+          <button type="button" class="nav-item" data-tab="general" id="nav-general" role="tab" aria-selected="false" aria-controls="panel-general">General</button>
+          <button type="button" class="nav-item" data-tab="backup" id="nav-backup" role="tab" aria-selected="false" aria-controls="panel-backup">Backup</button>
+        </nav>
+      </aside>
+
+      <div class="content-pane">
+        <header class="content-headerbar">
+          <div class="headerbar-start"></div>
+          <div class="headerbar-title-group">
+            <span class="headerbar-title" id="headerbar-title">Presets</span>
+            <span class="headerbar-subtitle" id="headerbar-subtitle">FrameSize</span>
+          </div>
+          <div class="headerbar-end">
+            <button type="button" class="circular-btn" id="btn-theme-toggle"></button>
+          </div>
+        </header>
+
+        <main class="main">
+          <!-- Tab 1: Presets -->
+          <section class="panel active" id="panel-presets" role="tabpanel" aria-labelledby="nav-presets">
+            <header class="panel-header">
+              <div>
+                <h1 id="heading-presets">Presets</h1>
+                <p class="subtitle" id="subtitle-drag">Drag the handle, use Move Up/Down buttons, or press Alt+↑ / Alt+↓ on a focused row to reorder presets</p>
+              </div>
+              <div class="header-btns">
+                <button type="button" class="btn-secondary" id="btn-reset-defaults">Reset Defaults</button>
+                <button type="button" class="btn-primary" id="btn-add-preset">+ Add Preset</button>
+              </div>
+            </header>
+
+            <div class="shortcuts-disabled-banner hidden" id="presets-shortcuts-banner" role="status">
+              <span class="banner-text" id="presets-shortcuts-banner-text">In-page shortcuts are currently turned off. Preset shortcuts below are inactive.</span>
+              <button type="button" class="btn-secondary btn-sm" id="btn-goto-general-shortcuts">Turn on in General</button>
+            </div>
+
+            <ul class="preset-table" id="preset-table"></ul>
+            <div class="sr-only" id="reorder-status" role="status" aria-live="polite" aria-atomic="true"></div>
+          </section>
+
+          <!-- Tab 2: Tooltip -->
+          <section class="panel" id="panel-tooltip" role="tabpanel" aria-labelledby="nav-tooltip">
+            <header class="panel-header">
+              <div>
+                <h1 id="heading-tooltip">Resize Tooltip</h1>
+              </div>
+            </header>
+
+            <div class="card settings-list">
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="tooltip" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-tooltip-enabled" for="opt-tooltip-enabled">Enable tooltip</label>
+                  <div class="setting-desc" id="desc-tooltip-enabled"></div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="opt-tooltip-enabled" aria-describedby="desc-tooltip-enabled" />
+                  <span class="slider"></span>
+                </span>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="monitor" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-tooltip-display" for="opt-tooltip-display">Dimensions Shown</label>
+                </div>
+                <select class="select" id="opt-tooltip-display"></select>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="layout" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-breakpoint" for="opt-breakpoint">CSS Breakpoint Indicator</label>
+                </div>
+                <select class="select" id="opt-breakpoint"></select>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="center" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <div class="setting-title" id="lbl-tooltip-position">Overlay Position</div>
+                </div>
+                <div class="pos-grid" id="opt-tooltip-position" role="group" aria-labelledby="lbl-tooltip-position">
+                  <button type="button" class="pos-cell" data-pos="top-left" aria-pressed="false"></button>
+                  <button type="button" class="pos-cell" data-pos="top-right" aria-pressed="false"></button>
+                  <button type="button" class="pos-cell" data-pos="bottom-left" aria-pressed="false"></button>
+                  <button type="button" class="pos-cell" data-pos="bottom-right" aria-pressed="false"></button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="clock" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-tooltip-duration" for="opt-tooltip-duration">Auto-hide Delay</label>
+                </div>
+                <div class="range-wrap">
+                  <input type="range" id="opt-tooltip-duration" min="500" max="6000" step="250" />
+                  <span class="range-val" id="val-tooltip-duration">2.0s</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 3: General & Shortcuts -->
+          <section class="panel" id="panel-general" role="tabpanel" aria-labelledby="nav-general">
+            <header class="panel-header">
+              <div>
+                <h1 id="heading-general">General & Shortcuts</h1>
+              </div>
+            </header>
+
+            <div class="card settings-list">
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="palette" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <div class="setting-title" id="lbl-theme">Appearance</div>
+                  <div class="setting-desc" id="desc-theme"></div>
+                </div>
+                <div class="segmented theme-segmented" id="opt-theme-group" role="group" aria-labelledby="lbl-theme">
+                  <button type="button" class="seg-btn theme-seg-btn active" data-theme-mode="system" id="opt-theme-system" aria-pressed="true">System</button>
+                  <button type="button" class="seg-btn theme-seg-btn" data-theme-mode="light" id="opt-theme-light" aria-pressed="false">Light</button>
+                  <button type="button" class="seg-btn theme-seg-btn" data-theme-mode="dark" id="opt-theme-dark" aria-pressed="false">Dark</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="closeWindow" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-close-popup" for="opt-close-popup">Auto-close popup</label>
+                  <div class="setting-desc" id="desc-close-popup"></div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="opt-close-popup" aria-describedby="desc-close-popup" />
+                  <span class="slider"></span>
+                </span>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="cloud" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-sync-enabled" for="opt-sync-enabled">Sync across devices</label>
+                  <div class="setting-desc" id="desc-sync-enabled"></div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="opt-sync-enabled" aria-describedby="desc-sync-enabled" />
+                  <span class="slider"></span>
+                </span>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="keyboard" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-page-shortcuts" for="opt-page-shortcuts">In-page shortcuts</label>
+                  <div class="setting-desc" id="desc-page-shortcuts"></div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="opt-page-shortcuts" aria-describedby="desc-page-shortcuts" />
+                  <span class="slider"></span>
+                </span>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="zoom" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-auto-zoom" for="opt-auto-zoom">Auto-zoom oversized viewports</label>
+                  <div class="setting-desc" id="desc-auto-zoom"></div>
+                </div>
+                <span class="switch">
+                  <input type="checkbox" id="opt-auto-zoom" aria-describedby="desc-auto-zoom" />
+                  <span class="slider"></span>
+                </span>
+              </div>
+
+              <div class="setting-row">
+                <span class="setting-icon" data-row-icon="globe" aria-hidden="true"></span>
+                <div class="setting-info">
+                  <label class="setting-title" id="lbl-language" for="opt-language">Language</label>
+                </div>
+                <select class="select" id="opt-language"></select>
+              </div>
+            </div>
+
+            <div class="card info-card">
+              <h2 id="lbl-global-shortcuts">Global Browser Shortcuts</h2>
+              <p class="setting-desc" id="desc-global-shortcuts"></p>
+              <div class="shortcut-url-row">
+                <code class="url-code" id="shortcuts-url">chrome://extensions/shortcuts</code>
+                <button type="button" class="btn-primary" id="btn-open-shortcuts">Open</button>
+                <button type="button" class="btn-secondary" id="btn-copy-url">Copy</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Tab 4: Backup -->
+          <section class="panel" id="panel-backup" role="tabpanel" aria-labelledby="nav-backup">
+            <header class="panel-header">
+              <div>
+                <h1 id="heading-backup">Import & Export</h1>
+              </div>
+            </header>
+
+            <div class="card backup-card">
+              <h2 id="lbl-export-title">Export JSON</h2>
+              <p class="setting-desc" id="desc-export"></p>
+              <div>
+                <button type="button" class="btn-primary" id="btn-export">Export JSON</button>
+              </div>
+            </div>
+
+            <div class="card backup-card">
+              <h2 id="lbl-import-title">Import JSON</h2>
+              <p class="setting-desc" id="desc-import"></p>
+              <fieldset class="import-controls">
+                <legend class="import-controls-legend" id="lbl-import-mode">Import mode</legend>
+                <div class="import-controls-options">
+                  <label class="radio-pill">
+                    <input type="radio" name="import-mode" value="replace" checked />
+                    <span id="lbl-import-replace">Replace</span>
+                  </label>
+                  <label class="radio-pill">
+                    <input type="radio" name="import-mode" value="merge" />
+                    <span id="lbl-import-merge">Merge</span>
+                  </label>
+                </div>
+              </fieldset>
+              <div>
+                <input type="file" id="file-import" accept=".json,application/json" hidden />
+                <button type="button" class="btn-secondary" id="btn-import">Choose JSON File</button>
+              </div>
+            </div>
+          </section>
+        </main>
       </div>
-
-      <nav class="nav" id="nav" role="tablist">
-        <button type="button" class="nav-item active" data-tab="presets" id="nav-presets" role="tab" aria-selected="true" aria-controls="panel-presets">Presets</button>
-        <button type="button" class="nav-item" data-tab="tooltip" id="nav-tooltip" role="tab" aria-selected="false" aria-controls="panel-tooltip">Tooltip</button>
-        <button type="button" class="nav-item" data-tab="general" id="nav-general" role="tab" aria-selected="false" aria-controls="panel-general">General</button>
-        <button type="button" class="nav-item" data-tab="backup" id="nav-backup" role="tab" aria-selected="false" aria-controls="panel-backup">Backup</button>
-      </nav>
-    </aside>
-
-    <main class="main">
-      <!-- Tab 1: Presets -->
-      <section class="panel active" id="panel-presets" role="tabpanel" aria-labelledby="nav-presets">
-        <header class="panel-header">
-          <div>
-            <h1 id="heading-presets">Presets</h1>
-            <p class="subtitle" id="subtitle-drag">Drag the handle, use Move Up/Down buttons, or press Alt+↑ / Alt+↓ on a focused row to reorder presets</p>
-          </div>
-          <div class="header-btns">
-            <button type="button" class="btn-secondary" id="btn-reset-defaults">Reset Defaults</button>
-            <button type="button" class="btn-primary" id="btn-add-preset">+ Add Preset</button>
-          </div>
-        </header>
-
-        <div class="shortcuts-disabled-banner hidden" id="presets-shortcuts-banner" role="status">
-          <span class="banner-text" id="presets-shortcuts-banner-text">In-page shortcuts are currently turned off. Preset shortcuts below are inactive.</span>
-          <button type="button" class="btn-secondary btn-sm" id="btn-goto-general-shortcuts">Turn on in General</button>
-        </div>
-
-        <ul class="preset-table" id="preset-table"></ul>
-        <div class="sr-only" id="reorder-status" role="status" aria-live="polite" aria-atomic="true"></div>
-      </section>
-
-      <!-- Tab 2: Tooltip -->
-      <section class="panel" id="panel-tooltip" role="tabpanel" aria-labelledby="nav-tooltip">
-        <header class="panel-header">
-          <div>
-            <h1 id="heading-tooltip">Resize Tooltip</h1>
-          </div>
-        </header>
-
-        <div class="card settings-list">
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-tooltip-enabled" for="opt-tooltip-enabled">Enable tooltip</label>
-              <div class="setting-desc" id="desc-tooltip-enabled"></div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="opt-tooltip-enabled" aria-describedby="desc-tooltip-enabled" />
-              <span class="slider"></span>
-            </span>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-tooltip-display" for="opt-tooltip-display">Dimensions Shown</label>
-            </div>
-            <select class="select" id="opt-tooltip-display"></select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-breakpoint" for="opt-breakpoint">CSS Breakpoint Indicator</label>
-            </div>
-            <select class="select" id="opt-breakpoint"></select>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <div class="setting-title" id="lbl-tooltip-position">Overlay Position</div>
-            </div>
-            <div class="pos-grid" id="opt-tooltip-position" role="group" aria-labelledby="lbl-tooltip-position">
-              <button type="button" class="pos-cell" data-pos="top-left" aria-pressed="false"></button>
-              <button type="button" class="pos-cell" data-pos="top-right" aria-pressed="false"></button>
-              <button type="button" class="pos-cell" data-pos="bottom-left" aria-pressed="false"></button>
-              <button type="button" class="pos-cell" data-pos="bottom-right" aria-pressed="false"></button>
-            </div>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-tooltip-duration" for="opt-tooltip-duration">Auto-hide Delay</label>
-            </div>
-            <div class="range-wrap">
-              <input type="range" id="opt-tooltip-duration" min="500" max="6000" step="250" />
-              <span class="range-val" id="val-tooltip-duration">2.0s</span>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tab 3: General & Shortcuts -->
-      <section class="panel" id="panel-general" role="tabpanel" aria-labelledby="nav-general">
-        <header class="panel-header">
-          <div>
-            <h1 id="heading-general">General & Shortcuts</h1>
-          </div>
-        </header>
-
-        <div class="card settings-list">
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-close-popup" for="opt-close-popup">Auto-close popup</label>
-              <div class="setting-desc" id="desc-close-popup"></div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="opt-close-popup" aria-describedby="desc-close-popup" />
-              <span class="slider"></span>
-            </span>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-sync-enabled" for="opt-sync-enabled">Sync across devices</label>
-              <div class="setting-desc" id="desc-sync-enabled"></div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="opt-sync-enabled" aria-describedby="desc-sync-enabled" />
-              <span class="slider"></span>
-            </span>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-page-shortcuts" for="opt-page-shortcuts">In-page shortcuts</label>
-              <div class="setting-desc" id="desc-page-shortcuts"></div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="opt-page-shortcuts" aria-describedby="desc-page-shortcuts" />
-              <span class="slider"></span>
-            </span>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-auto-zoom" for="opt-auto-zoom">Auto-zoom oversized viewports</label>
-              <div class="setting-desc" id="desc-auto-zoom"></div>
-            </div>
-            <span class="switch">
-              <input type="checkbox" id="opt-auto-zoom" aria-describedby="desc-auto-zoom" />
-              <span class="slider"></span>
-            </span>
-          </div>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <label class="setting-title" id="lbl-language" for="opt-language">Language</label>
-            </div>
-            <select class="select" id="opt-language"></select>
-          </div>
-        </div>
-
-        <div class="card info-card">
-          <h2 id="lbl-global-shortcuts">Global Browser Shortcuts</h2>
-          <p class="setting-desc" id="desc-global-shortcuts"></p>
-          <div class="shortcut-url-row">
-            <code class="url-code" id="shortcuts-url">chrome://extensions/shortcuts</code>
-            <button type="button" class="btn-primary" id="btn-open-shortcuts">Open</button>
-            <button type="button" class="btn-secondary" id="btn-copy-url">Copy</button>
-          </div>
-        </div>
-      </section>
-
-      <!-- Tab 4: Backup -->
-      <section class="panel" id="panel-backup" role="tabpanel" aria-labelledby="nav-backup">
-        <header class="panel-header">
-          <div>
-            <h1 id="heading-backup">Import & Export</h1>
-          </div>
-        </header>
-
-        <div class="card backup-card">
-          <h2 id="lbl-export-title">Export JSON</h2>
-          <p class="setting-desc" id="desc-export"></p>
-          <div>
-            <button type="button" class="btn-primary" id="btn-export">Export JSON</button>
-          </div>
-        </div>
-
-        <div class="card backup-card">
-          <h2 id="lbl-import-title">Import JSON</h2>
-          <p class="setting-desc" id="desc-import"></p>
-          <fieldset class="import-controls">
-            <legend class="import-controls-legend" id="lbl-import-mode">Import mode</legend>
-            <div class="import-controls-options">
-              <label class="radio-pill">
-                <input type="radio" name="import-mode" value="replace" checked />
-                <span id="lbl-import-replace">Replace</span>
-              </label>
-              <label class="radio-pill">
-                <input type="radio" name="import-mode" value="merge" />
-                <span id="lbl-import-merge">Merge</span>
-              </label>
-            </div>
-          </fieldset>
-          <div>
-            <input type="file" id="file-import" accept=".json,application/json" hidden />
-            <button type="button" class="btn-secondary" id="btn-import">Choose JSON File</button>
-          </div>
-        </div>
-      </section>
-    </main>
+    </div>
   </div>
 
   <!-- Preset Modal -->

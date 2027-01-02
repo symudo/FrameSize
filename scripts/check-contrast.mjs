@@ -35,6 +35,22 @@ function parseColor(raw) {
       a: rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1,
     };
   }
+  const modernRgbMatch = value.match(
+    /^rgb\(\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?)(%)?)?\s*\)$/i
+  );
+  if (modernRgbMatch) {
+    let a = 1;
+    if (modernRgbMatch[4] !== undefined) {
+      a = Number(modernRgbMatch[4]);
+      if (modernRgbMatch[5] === '%') a /= 100;
+    }
+    return {
+      r: Number(modernRgbMatch[1]),
+      g: Number(modernRgbMatch[2]),
+      b: Number(modernRgbMatch[3]),
+      a,
+    };
+  }
   throw new Error(`Unsupported color format: "${raw}"`);
 }
 
@@ -80,11 +96,9 @@ function parseStylesheetThemes(cssText) {
   if (!lightMatch) {
     throw new Error('Could not find light :root token block');
   }
-  const darkMatch = cssText.match(
-    /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{\s*:root\s*\{([\s\S]*?)\n\s*\}\s*\}/m
-  );
+  const darkMatch = cssText.match(/^html\[data-theme="dark"\]\s*\{([\s\S]*?)\n\}/m);
   if (!darkMatch) {
-    throw new Error('Could not find dark @media (prefers-color-scheme: dark) :root token block');
+    throw new Error('Could not find dark html[data-theme="dark"] token block');
   }
 
   const light = extractTokensFromBlock(lightMatch[1]);
@@ -119,66 +133,75 @@ function checkUndefinedCustomProperties(fileLabel, cssText, definedTokens) {
   return failures;
 }
 
+const CARD_OVER_VIEW = { color: '--card-bg', over: '--view-bg' };
+const CARD_HOVER = { color: '--surface-hover', over: CARD_OVER_VIEW };
+
 const CHECK_SPECS = [
   {
     file: 'src/popup/style.css',
     pairs: [
-      { label: 'text on bg', fg: '--text', bg: '--bg', min: 4.5 },
-      { label: 'text on surface', fg: '--text', bg: '--surface', min: 4.5 },
-      { label: 'text-secondary on bg', fg: '--text-secondary', bg: '--bg', min: 4.5 },
-      { label: 'text-secondary on surface', fg: '--text-secondary', bg: '--surface', min: 4.5 },
+      { label: 'text on window-bg', fg: '--text', bg: '--window-bg', min: 4.5 },
+      { label: 'text on card-bg', fg: '--text', bg: CARD_OVER_VIEW, min: 4.5 },
+      { label: 'text-secondary on window-bg', fg: '--text-secondary', bg: '--window-bg', min: 4.5 },
+      { label: 'text-secondary on card-bg', fg: '--text-secondary', bg: CARD_OVER_VIEW, min: 4.5 },
       { label: 'text-secondary on surface-subtle', fg: '--text-secondary', bg: '--surface-subtle', min: 4.5 },
-      { label: 'text-muted on bg', fg: '--text-muted', bg: '--bg', min: 4.5 },
-      { label: 'text-muted on surface', fg: '--text-muted', bg: '--surface', min: 4.5 },
+      { label: 'text-muted on window-bg', fg: '--text-muted', bg: '--window-bg', min: 4.5 },
+      { label: 'text-muted on card-bg', fg: '--text-muted', bg: CARD_OVER_VIEW, min: 4.5 },
       { label: 'text-muted on surface-subtle', fg: '--text-muted', bg: '--surface-subtle', min: 4.5 },
       { label: 'accent-on-fill on accent-fill', fg: '--accent-on-fill', bg: '--accent-fill', min: 4.5 },
       { label: 'accent-on-fill on accent-hover', fg: '--accent-on-fill', bg: '--accent-hover', min: 4.5 },
-      { label: 'accent-fg on surface', fg: '--accent-fg', bg: '--surface', min: 4.5 },
-      { label: 'accent-fg on accent-soft over surface', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--surface' }, min: 4.5 },
-      { label: 'badge-vp-fg on badge-vp-bg over surface', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: '--surface' }, min: 4.5 },
-      { label: 'badge-win-fg on badge-win-bg over surface', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: '--surface' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--bg' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over surface', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--surface' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over surface-hover', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--surface-hover' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over active row (accent-soft over bg)', fg: '--warn-fg', bg: { color: '--warn-bg', over: { color: '--accent-soft', over: '--bg' } }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over active row (accent-soft over surface)', fg: '--warn-fg', bg: { color: '--warn-bg', over: { color: '--accent-soft', over: '--surface' } }, min: 4.5 },
-      { label: 'error-fg on error-bg over bg', fg: '--error-fg', bg: { color: '--error-bg', over: '--bg' }, min: 4.5 },
-      { label: 'error-fg on error-bg over surface', fg: '--error-fg', bg: { color: '--error-bg', over: '--surface' }, min: 4.5 },
-      { label: 'toast-fg on toast-bg over bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--bg' }, min: 4.5 },
-      { label: 'border-strong on surface (UI boundary)', fg: '--border-strong', bg: '--surface', min: 3.0 },
+      { label: 'accent-fg on card-bg', fg: '--accent-fg', bg: CARD_OVER_VIEW, min: 4.5 },
+      { label: 'accent-fg on accent-soft over card-bg', fg: '--accent-fg', bg: { color: '--accent-soft', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'badge-vp-fg on badge-vp-bg over card-bg', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'badge-win-fg on badge-win-bg over card-bg', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'badge-vp-fg on badge-vp-bg over active row (accent-soft over card-bg)', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: { color: '--accent-soft', over: CARD_OVER_VIEW } }, min: 4.5 },
+      { label: 'badge-win-fg on badge-win-bg over active row (accent-soft over card-bg)', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: { color: '--accent-soft', over: CARD_OVER_VIEW } }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over window-bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over card-bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over card-hover', fg: '--warn-fg', bg: { color: '--warn-bg', over: CARD_HOVER }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over active row (accent-soft over card-bg)', fg: '--warn-fg', bg: { color: '--warn-bg', over: { color: '--accent-soft', over: CARD_OVER_VIEW } }, min: 4.5 },
+      { label: 'info-fg on info-bg over window-bg', fg: '--info-fg', bg: { color: '--info-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'error-fg on error-bg over window-bg', fg: '--error-fg', bg: { color: '--error-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'error-fg on error-bg over card-bg', fg: '--error-fg', bg: { color: '--error-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'toast-fg on toast-bg over window-bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'border-strong on card-bg (UI boundary)', fg: '--border-strong', bg: CARD_OVER_VIEW, min: 3.0 },
       { label: 'border-strong on surface-subtle (UI boundary)', fg: '--border-strong', bg: '--surface-subtle', min: 3.0 },
-      { label: 'accent-fg focus ring on surface', fg: '--accent-fg', bg: '--surface', min: 3.0 },
-      { label: 'accent-fg focus ring on bg', fg: '--accent-fg', bg: '--bg', min: 3.0 },
+      { label: 'accent-blue focus ring on card-bg', fg: '--accent-blue', bg: CARD_OVER_VIEW, min: 3.0 },
+      { label: 'accent-blue focus ring on window-bg', fg: '--accent-blue', bg: '--window-bg', min: 3.0 },
     ],
   },
   {
     file: 'src/options/style.css',
     pairs: [
-      { label: 'text on bg', fg: '--text', bg: '--bg', min: 4.5 },
-      { label: 'text on surface', fg: '--text', bg: '--surface', min: 4.5 },
-      { label: 'text-secondary on bg', fg: '--text-secondary', bg: '--bg', min: 4.5 },
-      { label: 'text-secondary on surface', fg: '--text-secondary', bg: '--surface', min: 4.5 },
+      { label: 'text on window-bg', fg: '--text', bg: '--window-bg', min: 4.5 },
+      { label: 'text on card-bg', fg: '--text', bg: CARD_OVER_VIEW, min: 4.5 },
+      { label: 'text on sidebar-bg', fg: '--text', bg: '--sidebar-bg', min: 4.5 },
+      { label: 'text on sidebar selected row', fg: '--text', bg: { color: '--selected-tint', over: '--sidebar-bg' }, min: 4.5 },
+      { label: 'text on dialog-bg', fg: '--text', bg: '--dialog-bg', min: 4.5 },
+      { label: 'text-secondary on window-bg', fg: '--text-secondary', bg: '--window-bg', min: 4.5 },
+      { label: 'text-secondary on card-bg', fg: '--text-secondary', bg: CARD_OVER_VIEW, min: 4.5 },
       { label: 'text-secondary on surface-subtle', fg: '--text-secondary', bg: '--surface-subtle', min: 4.5 },
-      { label: 'text-muted on bg', fg: '--text-muted', bg: '--bg', min: 4.5 },
-      { label: 'text-muted on surface', fg: '--text-muted', bg: '--surface', min: 4.5 },
+      { label: 'text-muted on window-bg', fg: '--text-muted', bg: '--window-bg', min: 4.5 },
+      { label: 'text-muted on card-bg', fg: '--text-muted', bg: CARD_OVER_VIEW, min: 4.5 },
+      { label: 'text-muted on sidebar-bg', fg: '--text-muted', bg: '--sidebar-bg', min: 4.5 },
       { label: 'text-muted on surface-subtle', fg: '--text-muted', bg: '--surface-subtle', min: 4.5 },
       { label: 'accent-on-fill on accent-fill', fg: '--accent-on-fill', bg: '--accent-fill', min: 4.5 },
       { label: 'accent-on-fill on accent-hover', fg: '--accent-on-fill', bg: '--accent-hover', min: 4.5 },
-      { label: 'accent-fg on surface', fg: '--accent-fg', bg: '--surface', min: 4.5 },
+      { label: 'accent-fg on card-bg', fg: '--accent-fg', bg: CARD_OVER_VIEW, min: 4.5 },
       { label: 'accent-fg on surface-subtle', fg: '--accent-fg', bg: '--surface-subtle', min: 4.5 },
-      { label: 'accent-fg on accent-soft over bg', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--bg' }, min: 4.5 },
-      { label: 'accent-fg on accent-soft over surface', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--surface' }, min: 4.5 },
-      { label: 'badge-vp-fg on badge-vp-bg over surface', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: '--surface' }, min: 4.5 },
-      { label: 'badge-win-fg on badge-win-bg over surface', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: '--surface' }, min: 4.5 },
-      { label: 'danger on danger-soft over surface', fg: '--danger', bg: { color: '--danger-soft', over: '--surface' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--bg' }, min: 4.5 },
-      { label: 'warn-fg on warn-bg over surface', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--surface' }, min: 4.5 },
-      { label: 'warn-fg on surface', fg: '--warn-fg', bg: '--surface', min: 4.5 },
-      { label: 'toast-fg on toast-bg over bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--bg' }, min: 4.5 },
-      { label: 'border-strong on surface (UI boundary & toggle track)', fg: '--border-strong', bg: '--surface', min: 3.0 },
+      { label: 'accent-fg on accent-soft over window-bg', fg: '--accent-fg', bg: { color: '--accent-soft', over: '--window-bg' }, min: 4.5 },
+      { label: 'accent-fg on accent-soft over card-bg', fg: '--accent-fg', bg: { color: '--accent-soft', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'badge-vp-fg on badge-vp-bg over card-bg', fg: '--badge-vp-fg', bg: { color: '--badge-vp-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'badge-win-fg on badge-win-bg over card-bg', fg: '--badge-win-fg', bg: { color: '--badge-win-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'danger on danger-soft over card-bg', fg: '--danger', bg: { color: '--danger-soft', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over window-bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'warn-fg on warn-bg over card-bg', fg: '--warn-fg', bg: { color: '--warn-bg', over: CARD_OVER_VIEW }, min: 4.5 },
+      { label: 'warn-fg on card-bg', fg: '--warn-fg', bg: CARD_OVER_VIEW, min: 4.5 },
+      { label: 'toast-fg on toast-bg over window-bg', fg: '--toast-fg', bg: { color: '--toast-bg', over: '--window-bg' }, min: 4.5 },
+      { label: 'border-strong on card-bg (UI boundary & toggle track)', fg: '--border-strong', bg: CARD_OVER_VIEW, min: 3.0 },
       { label: 'border-strong on surface-subtle (UI boundary)', fg: '--border-strong', bg: '--surface-subtle', min: 3.0 },
-      { label: 'accent-fg focus ring on surface', fg: '--accent-fg', bg: '--surface', min: 3.0 },
-      { label: 'accent-fg focus ring on bg', fg: '--accent-fg', bg: '--bg', min: 3.0 },
+      { label: 'accent-blue switch & focus ring on card-bg', fg: '--accent-blue', bg: CARD_OVER_VIEW, min: 3.0 },
+      { label: 'accent-blue focus ring on window-bg', fg: '--accent-blue', bg: '--window-bg', min: 3.0 },
     ],
   },
 ];
@@ -297,6 +320,7 @@ for (const spec of CHECK_SPECS) {
   const themes = parseStylesheetThemes(cssText);
 
   failures.push(...checkUndefinedCustomProperties(spec.file, cssText, themes.light));
+  failures.push(...checkUndefinedCustomProperties(spec.file, cssText, themes.dark));
 
   for (const [themeName, tokens] of Object.entries(themes)) {
     for (const pair of spec.pairs) {

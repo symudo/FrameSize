@@ -4,23 +4,22 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FrameSize</title>
+  <script src="../shared/theme-init.js"></script>
   <link rel="stylesheet" href="../shared/a11y.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <div class="app">
     <header class="header">
-      <div class="brand">
-        <span class="brand-icon" id="brand-icon"></span>
-        <h1 class="brand-name">FrameSize</h1>
+      <div class="header-start">
+        <button class="circular-btn" id="btn-theme-toggle" type="button"></button>
       </div>
-      <div class="header-actions">
-        <button class="icon-btn" id="btn-center" type="button"></button>
-        <button class="icon-btn" id="btn-rotate" type="button"></button>
-        <button class="icon-btn" id="btn-undo" type="button" disabled></button>
-        <button class="icon-btn" id="btn-maximize" type="button"></button>
-        <button class="icon-btn" id="btn-capture" type="button"></button>
-        <button class="icon-btn" id="btn-settings" type="button"></button>
+      <div class="brand">
+        <h1 class="brand-name">FrameSize</h1>
+        <span class="brand-subtitle" id="header-subtitle">Window &amp; Viewport</span>
+      </div>
+      <div class="header-end">
+        <button class="circular-btn" id="btn-settings" type="button"></button>
       </div>
     </header>
 
@@ -45,6 +44,13 @@
           </div>
         </div>
         <div class="screen-meta hidden" id="screen-meta"></div>
+        <div class="header-actions" id="window-actions-toolbar" role="toolbar" aria-label="Window Actions">
+          <button class="icon-btn" id="btn-center" type="button"></button>
+          <button class="icon-btn" id="btn-rotate" type="button"></button>
+          <button class="icon-btn" id="btn-undo" type="button" disabled></button>
+          <button class="icon-btn" id="btn-maximize" type="button"></button>
+          <button class="icon-btn" id="btn-capture" type="button"></button>
+        </div>
       </section>
 
       <div class="sr-only" id="banner-status-live" role="status" aria-live="polite" aria-atomic="true"></div>

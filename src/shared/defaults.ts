@@ -86,6 +86,7 @@ export const DEFAULT_SETTINGS: Settings = {
   enablePageShortcuts: true,
   autoZoomOversized: true,
   language: 'auto',
+  theme: 'system',
 };
 
 export const DEFAULT_OVERHEAD = {

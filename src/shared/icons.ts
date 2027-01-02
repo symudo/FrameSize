@@ -56,7 +56,19 @@ export type UiIconName =
   | 'arrowDown'
   | 'edit'
   | 'trash'
-  | 'warning';
+  | 'warning'
+  | 'sun'
+  | 'moon'
+  | 'palette'
+  | 'tooltip'
+  | 'monitor'
+  | 'layout'
+  | 'clock'
+  | 'closeWindow'
+  | 'cloud'
+  | 'keyboard'
+  | 'zoom'
+  | 'globe';
 
 const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
   logo: {
@@ -178,6 +190,93 @@ const UI_ICON_DEFS: Record<UiIconName, IconDef> = {
       },
       { tag: 'line', attrs: { x1: '12', y1: '9', x2: '12', y2: '13' } },
       { tag: 'line', attrs: { x1: '12', y1: '17', x2: '12.01', y2: '17' } },
+    ],
+  },
+  sun: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '4' } },
+      { tag: 'line', attrs: { x1: '12', y1: '2.5', x2: '12', y2: '5' } },
+      { tag: 'line', attrs: { x1: '12', y1: '19', x2: '12', y2: '21.5' } },
+      { tag: 'line', attrs: { x1: '4.93', y1: '4.93', x2: '6.7', y2: '6.7' } },
+      { tag: 'line', attrs: { x1: '17.3', y1: '17.3', x2: '19.07', y2: '19.07' } },
+      { tag: 'line', attrs: { x1: '2.5', y1: '12', x2: '5', y2: '12' } },
+      { tag: 'line', attrs: { x1: '19', y1: '12', x2: '21.5', y2: '12' } },
+      { tag: 'line', attrs: { x1: '4.93', y1: '19.07', x2: '6.7', y2: '17.3' } },
+      { tag: 'line', attrs: { x1: '17.3', y1: '6.7', x2: '19.07', y2: '4.93' } },
+    ],
+  },
+  moon: {
+    shapes: [
+      { tag: 'path', attrs: { d: 'M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z' } },
+    ],
+  },
+  palette: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'path', attrs: { d: 'M12 3a9 9 0 0 0 0 18V3z' } },
+    ],
+  },
+  tooltip: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '5', width: '18', height: '12', rx: '3' } },
+      { tag: 'path', attrs: { d: 'M9 17l3 3 3-3' } },
+    ],
+  },
+  monitor: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '4', width: '18', height: '12', rx: '2' } },
+      { tag: 'line', attrs: { x1: '8', y1: '20', x2: '16', y2: '20' } },
+      { tag: 'line', attrs: { x1: '12', y1: '16', x2: '12', y2: '20' } },
+    ],
+  },
+  layout: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '4', width: '18', height: '16', rx: '2.5' } },
+      { tag: 'line', attrs: { x1: '3', y1: '10', x2: '21', y2: '10' } },
+      { tag: 'line', attrs: { x1: '9.5', y1: '10', x2: '9.5', y2: '20' } },
+    ],
+  },
+  clock: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'polyline', attrs: { points: '12 7 12 12 15.5 14' } },
+    ],
+  },
+  closeWindow: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '3', y: '4', width: '18', height: '16', rx: '2.5' } },
+      { tag: 'line', attrs: { x1: '9.5', y1: '9.5', x2: '14.5', y2: '14.5' } },
+      { tag: 'line', attrs: { x1: '14.5', y1: '9.5', x2: '9.5', y2: '14.5' } },
+    ],
+  },
+  cloud: {
+    shapes: [
+      { tag: 'path', attrs: { d: 'M18 18H7a4 4 0 0 1-.5-7.97A5.5 5.5 0 0 1 17.2 8.5 3.5 3.5 0 0 1 18 18z' } },
+    ],
+  },
+  keyboard: {
+    shapes: [
+      { tag: 'rect', attrs: { x: '2.5', y: '6', width: '19', height: '12', rx: '2.2' } },
+      { tag: 'line', attrs: { x1: '6.5', y1: '10', x2: '6.51', y2: '10' } },
+      { tag: 'line', attrs: { x1: '10', y1: '10', x2: '10.01', y2: '10' } },
+      { tag: 'line', attrs: { x1: '14', y1: '10', x2: '14.01', y2: '10' } },
+      { tag: 'line', attrs: { x1: '17.5', y1: '10', x2: '17.51', y2: '10' } },
+      { tag: 'line', attrs: { x1: '8', y1: '14', x2: '16', y2: '14' } },
+    ],
+  },
+  zoom: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '11', cy: '11', r: '6.5' } },
+      { tag: 'line', attrs: { x1: '20', y1: '20', x2: '15.8', y2: '15.8' } },
+      { tag: 'line', attrs: { x1: '8.5', y1: '11', x2: '13.5', y2: '11' } },
+      { tag: 'line', attrs: { x1: '11', y1: '8.5', x2: '11', y2: '13.5' } },
+    ],
+  },
+  globe: {
+    shapes: [
+      { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+      { tag: 'line', attrs: { x1: '3', y1: '12', x2: '21', y2: '12' } },
+      { tag: 'path', attrs: { d: 'M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z' } },
     ],
   },
 };

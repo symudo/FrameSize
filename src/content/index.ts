@@ -159,37 +159,42 @@ if (
     const style = document.createElement('style');
     style.textContent = `
       :host {
-        --fs-warn-bg: rgba(245, 158, 11, 0.15);
-        --fs-warn-fg: #fcd34d;
-        --fs-warn-border: rgba(251, 191, 36, 0.32);
+        --fs-warn-bg: rgba(245, 194, 17, 0.18);
+        --fs-warn-fg: #f8e45c;
+        --fs-warn-border: rgba(248, 228, 92, 0.34);
       }
       .fs-tip {
         position: fixed;
         display: flex;
         align-items: center;
         gap: 10px;
-        padding: 8px 13px;
-        border-radius: 10px;
-        background: rgba(15, 17, 23, 0.92);
-        color: #f8fafc;
+        padding: 8px 15px;
+        border-radius: 999px;
+        background: rgba(46, 46, 50, 0.94);
+        color: #ffffff;
         border: 1px solid rgba(255, 255, 255, 0.14);
-        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), 0 1px 3px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24), 0 12px 28px rgba(0, 0, 0, 0.22);
         backdrop-filter: blur(12px);
         -webkit-backdrop-filter: blur(12px);
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+        font-family: "Inter", "Adwaita Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         font-size: 12px;
         line-height: 1.25;
         font-variant-numeric: tabular-nums;
         letter-spacing: 0.01em;
         opacity: 0;
         transform: translateY(6px) scale(0.97);
-        transition: opacity 150ms ease, transform 150ms ease;
+        transition: opacity 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94), transform 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
         user-select: none;
         pointer-events: none;
       }
       .fs-tip.visible {
         opacity: 1;
         transform: translateY(0) scale(1);
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .fs-tip {
+          transition-duration: 0.01ms;
+        }
       }
       .fs-tip.pos-bottom-right { right: 16px; bottom: 16px; }
       .fs-tip.pos-bottom-left { left: 16px; bottom: 16px; }
@@ -205,21 +210,21 @@ if (
         font-weight: 600;
         text-transform: uppercase;
         letter-spacing: 0.06em;
-        color: #94a3b8;
+        color: #b0b0bc;
       }
       .fs-val {
         font-size: 13px;
-        font-weight: 600;
+        font-weight: 650;
         color: #ffffff;
       }
       .fs-val.primary {
-        color: #a5b4fc;
+        color: #78aeed;
       }
       .fs-bp {
-        padding: 1px 5px;
-        border-radius: 4px;
-        background: rgba(129, 140, 248, 0.22);
-        color: #c7d2fe;
+        padding: 1px 6px;
+        border-radius: 999px;
+        background: rgba(120, 174, 237, 0.22);
+        color: #c2dcff;
         font-size: 10px;
         font-weight: 700;
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -234,8 +239,8 @@ if (
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        padding: 1px 6px;
-        border-radius: 4px;
+        padding: 1px 7px;
+        border-radius: 999px;
         background: var(--fs-warn-bg);
         border: 1px solid var(--fs-warn-border);
         color: var(--fs-warn-fg);
