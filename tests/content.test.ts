@@ -1845,3 +1845,180 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     expect(addListenerCalls).not.toContain('beforeunload');
   });
 });
+
+describe('content script injection guards and editable-target shortcut suppression', () => {
+  const originalChrome = (globalThis as Record<string, unknown>).chrome;
+  const originalBrowser = (globalThis as Record<string, unknown>).browser;
+  const originalWindow = (globalThis as Record<string, unknown>).window;
+  const originalDocument = (globalThis as Record<string, unknown>).document;
+  const originalHTMLElement = (globalThis as Record<string, unknown>).HTMLElement;
+
+  afterEach(() => {
+    const g = globalThis as Record<string, unknown>;
+    if (originalChrome === undefined) delete g.chrome;
+    else g.chrome = originalChrome;
+    if (originalBrowser === undefined) delete g.browser;
+    else g.browser = originalBrowser;
+    if (originalWindow === undefined) delete g.window;
+    else g.window = originalWindow;
+    if (originalDocument === undefined) delete g.document;
+    else g.document = originalDocument;
+    if (originalHTMLElement === undefined) delete g.HTMLElement;
+    else g.HTMLElement = originalHTMLElement;
+    vi.resetModules();
+  });
+
+  it('skips listener registration when running inside an iframe (window !== window.top)', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: makePresets(2),
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+    });
+    installFakeDomWindow(mock.mockChrome);
+    const fakeWin = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    const fakeDoc = (globalThis as unknown as { document: { addEventListener: ReturnType<typeof vi.fn> } })
+      .document;
+    fakeWin.top = {};
+
+    vi.resetModules();
+    await import('../src/content/index');
+
+    expect(fakeWin.__framesizeContentLoaded).toBeUndefined();
+    expect(fakeWin.addEventListener).not.toHaveBeenCalled();
+    expect(fakeDoc.addEventListener).not.toHaveBeenCalled();
+    expect(mock.mockChrome.runtime.onMessage.addListener).not.toHaveBeenCalled();
+  });
+
+  it('skips duplicate listener registration when __framesizeContentLoaded is already set', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: makePresets(2),
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false },
+      },
+    });
+    installFakeDomWindow(mock.mockChrome);
+    const fakeWin = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    const fakeDoc = (globalThis as unknown as { document: { addEventListener: ReturnType<typeof vi.fn> } })
+      .document;
+
+    vi.resetModules();
+    await import('../src/content/index');
+
+    expect(fakeWin.__framesizeContentLoaded).toBe(true);
+    const winListenerCallsAfterFirst = (fakeWin.addEventListener as ReturnType<typeof vi.fn>).mock
+      .calls.length;
+    const docListenerCallsAfterFirst = fakeDoc.addEventListener.mock.calls.length;
+    const msgListenerCallsAfterFirst =
+      mock.mockChrome.runtime.onMessage.addListener.mock.calls.length;
+    expect(winListenerCallsAfterFirst).toBeGreaterThan(0);
+    expect(msgListenerCallsAfterFirst).toBe(1);
+
+    // Re-importing the module on the same window must not register duplicate listeners
+    vi.resetModules();
+    await import('../src/content/index');
+
+    expect(fakeWin.addEventListener).toHaveBeenCalledTimes(winListenerCallsAfterFirst);
+    expect(fakeDoc.addEventListener).toHaveBeenCalledTimes(docListenerCallsAfterFirst);
+    expect(mock.mockChrome.runtime.onMessage.addListener).toHaveBeenCalledTimes(
+      msgListenerCallsAfterFirst
+    );
+  });
+
+  it('suppresses APPLY_PRESET for INPUT, TEXTAREA, SELECT, and contentEditable targets while allowing non-editable targets', async () => {
+    class FakeHTMLElement {
+      tagName: string;
+      isContentEditable: boolean;
+      constructor(tagName: string, isContentEditable = false) {
+        this.tagName = tagName;
+        this.isContentEditable = isContentEditable;
+      }
+    }
+
+    const presets = makePresets(2);
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: presets,
+        [STORAGE_KEYS.SETTINGS]: {
+          ...DEFAULT_SETTINGS,
+          syncEnabled: false,
+          enablePageShortcuts: true,
+        },
+      },
+    });
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+    (globalThis as unknown as { HTMLElement: unknown }).HTMLElement = FakeHTMLElement;
+
+    vi.resetModules();
+    await import('../src/content/index');
+    // Allow async refreshState() hydration to complete
+    await vi.waitFor(() => {
+      expect(mock.localArea.get).toHaveBeenCalled();
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(keydownListeners).toHaveLength(1);
+    const onKeydown = keydownListeners[0];
+
+    const makeShortcutEvent = (target: unknown) => {
+      const preventDefault = vi.fn();
+      const stopPropagation = vi.fn();
+      const ev = {
+        altKey: true,
+        shiftKey: true,
+        ctrlKey: false,
+        metaKey: false,
+        key: '1',
+        code: 'Digit1',
+        target,
+        preventDefault,
+        stopPropagation,
+      } as unknown as KeyboardEvent;
+      return { ev, preventDefault, stopPropagation };
+    };
+
+    // Editable targets must suppress APPLY_PRESET
+    const editableTargets = [
+      new FakeHTMLElement('INPUT', false),
+      new FakeHTMLElement('TEXTAREA', false),
+      new FakeHTMLElement('SELECT', false),
+      new FakeHTMLElement('DIV', true),
+    ];
+    for (const target of editableTargets) {
+      const { ev, preventDefault, stopPropagation } = makeShortcutEvent(target);
+      onKeydown(ev);
+      expect(preventDefault).not.toHaveBeenCalled();
+      expect(stopPropagation).not.toHaveBeenCalled();
+    }
+    expect(mock.sendMessage).not.toHaveBeenCalled();
+
+    // Non-editable HTMLElement target dispatches APPLY_PRESET
+    const divEvent = makeShortcutEvent(new FakeHTMLElement('DIV', false));
+    onKeydown(divEvent.ev);
+    expect(divEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(divEvent.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenLastCalledWith({
+      type: 'APPLY_PRESET',
+      presetId: presets[0].id,
+      screen: {
+        availLeft: 0,
+        availTop: 0,
+        availWidth: 1920,
+        availHeight: 1040,
+        systemDpr: 1,
+      },
+    });
+
+    // Non-HTMLElement / null target also dispatches APPLY_PRESET
+    const nullEvent = makeShortcutEvent(null);
+    onKeydown(nullEvent.ev);
+    expect(nullEvent.preventDefault).toHaveBeenCalledTimes(1);
+    expect(nullEvent.stopPropagation).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledTimes(2);
+  });
+});
