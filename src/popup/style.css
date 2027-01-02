@@ -320,7 +320,12 @@ html, body {
 }
 
 .zoom-pill {
-  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 6px;
   border: none;
   border-radius: 5px;
   background: var(--accent-soft);
@@ -340,8 +345,11 @@ html, body {
 .overflow-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
   gap: 3px;
-  padding: 0 5px;
+  padding: 0 6px;
   border: 1px solid transparent;
   border-radius: 5px;
   background: var(--warn-bg);
@@ -708,6 +716,20 @@ html, body {
   box-shadow: 0 0 0 3px var(--accent-ring);
 }
 
+.input-chip:has(input[aria-invalid="true"]) {
+  border-color: var(--error-fg);
+}
+
+.form-error {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--error-border);
+  background: var(--error-bg);
+  color: var(--error-fg);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
 .input-chip span {
   font-size: 11px;
   font-weight: 600;
@@ -827,16 +849,18 @@ html, body {
   left: 50%;
   bottom: 14px;
   transform: translate(-50%, 10px);
-  padding: 7px 15px;
-  border-radius: var(--radius-pill);
+  padding: 7px 14px;
+  border-radius: 14px;
   background: var(--toast-bg);
   color: var(--toast-fg);
   font-size: 11.5px;
   font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  width: max-content;
   max-width: calc(100% - 24px);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: break-word;
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--dur-adw) var(--ease-adw), transform var(--dur-adw) var(--ease-adw);
@@ -911,8 +935,14 @@ html, body {
   .bp-pill,
   .zoom-pill,
   .overflow-pill,
+  .form-error,
   .toast {
     border: 1px solid ButtonBorder;
+  }
+
+  .input-chip:has(input[aria-invalid="true"]),
+  .form-error {
+    border: 2px solid Mark;
   }
 
   .kbd.kbd-disabled {

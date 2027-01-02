@@ -1,7 +1,7 @@
 import { DEFAULT_PRESETS } from '../shared/defaults';
-import { $, createToastController } from '../shared/dom';
+import { $, createDimensionFormErrorController, createToastController } from '../shared/dom';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
-import { normalizeShortcutFromEvent } from '../shared/geometry';
+import { MIN_WINDOW_SIZE, normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
 import { createDeviceIcon, createUiIcon, setIconContent, type UiIconName } from '../shared/icons';
 import {
@@ -34,6 +34,7 @@ import {
 } from '../shared/presets';
 import {
   buildExportBundle,
+  disableCloudSync,
   enableCloudSyncLatest,
   loadAppData,
   mutatePresets,
@@ -278,6 +279,10 @@ function renderI18n(): void {
   $<HTMLButtonElement>('btn-export').textContent = t('exportBtn');
   $<HTMLHeadingElement>('lbl-import-title').textContent = t('importTitle');
   $<HTMLParagraphElement>('desc-import').textContent = t('importDesc');
+  const importModeLegend = document.getElementById('lbl-import-mode');
+  if (importModeLegend) {
+    importModeLegend.textContent = t('importModeLabel');
+  }
   $<HTMLSpanElement>('lbl-import-replace').textContent = t('importModeReplace');
   $<HTMLSpanElement>('lbl-import-merge').textContent = t('importModeMerge');
   $<HTMLButtonElement>('btn-import').textContent = t('importBtn');
@@ -331,6 +336,10 @@ function renderI18n(): void {
   renderIconPicker();
   if (!$<HTMLDivElement>('preset-modal').classList.contains('hidden')) {
     renderModalShortcutStatus();
+    const presetFormError = document.getElementById('preset-form-error');
+    if (presetFormError && !presetFormError.classList.contains('hidden')) {
+      presetFormError.textContent = t('invalidSize');
+    }
   }
 }
 
@@ -1014,11 +1023,19 @@ function renderModalShortcutStatus(restoreFocusTo: 'save' | 'shortcut' = 'shortc
   }
 }
 
+const presetFormError = createDimensionFormErrorController({
+  errorId: 'preset-form-error',
+  widthInputId: 'f-width',
+  heightInputId: 'f-height',
+  minSize: MIN_WINDOW_SIZE,
+});
+
 function openPresetModal(preset?: Preset): void {
   lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   lastModalPresetId = preset ? preset.id : null;
   editingPresetId = preset ? preset.id : null;
   pendingReassignShortcutKey = null;
+  presetFormError.clear();
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
@@ -1047,6 +1064,7 @@ function openPresetModal(preset?: Preset): void {
 }
 
 function closePresetModal(): void {
+  presetFormError.clear();
   $<HTMLDivElement>('preset-modal').classList.add('hidden');
   const layout = document.querySelector<HTMLElement>('.layout');
   if (layout) layout.inert = false;
@@ -1176,6 +1194,9 @@ function bindEvents(): void {
     }
   });
 
+  $<HTMLInputElement>('f-width').addEventListener('input', presetFormError.clear);
+  $<HTMLInputElement>('f-height').addEventListener('input', presetFormError.clear);
+
   $<HTMLFormElement>('preset-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const title = $<HTMLInputElement>('f-title').value.trim();
@@ -1184,9 +1205,10 @@ function bindEvents(): void {
       $<HTMLInputElement>('f-height').value
     );
     if (!parsed) {
-      showToast(t('invalidSize'));
+      presetFormError.show(t('invalidSize'));
       return;
     }
+    presetFormError.clear();
     const { width, height } = parsed;
 
     const alignment = $<HTMLSelectElement>('f-alignment').value as WindowAlignment;
@@ -1280,7 +1302,26 @@ function bindEvents(): void {
   $<HTMLInputElement>('opt-sync-enabled').addEventListener('change', async (ev) => {
     const wantSync = (ev.target as HTMLInputElement).checked;
     if (!wantSync) {
-      await persistSettings((current) => ({ ...current, syncEnabled: false }));
+      try {
+        const res = await runTrackedWrite(async () => {
+          const out = await disableCloudSync();
+          const languageChanged = settings.language !== out.settings.language;
+          presets = out.presets;
+          settings = out.settings;
+          return { ...out, languageChanged };
+        });
+        if (res.languageChanged) {
+          t = createTranslator(settings.language);
+          renderI18n();
+        }
+        syncSettingsControls();
+        renderPresetTable();
+        showToast(t('settingsSaved'));
+      } catch (err) {
+        console.error('[FrameSize]', err);
+        await resyncAfterWriteFailure();
+        showToast(t('saveFailedNotice'));
+      }
       return;
     }
 

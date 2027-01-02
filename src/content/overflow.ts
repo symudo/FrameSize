@@ -161,10 +161,16 @@ export function collectOverflowingElements(
   }
 
   const clientWidth = docEl?.clientWidth ?? win.innerWidth;
+  const hasDocClientWidth = typeof docEl?.clientWidth === 'number' && docEl.clientWidth > 0;
+  const hasWinInnerWidth = typeof win.innerWidth === 'number' && win.innerWidth > 0;
   const viewportWidth =
-    typeof win.innerWidth === 'number' && win.innerWidth > 0
-      ? win.innerWidth
-      : (docEl?.clientWidth ?? 0);
+    hasDocClientWidth && hasWinInnerWidth
+      ? Math.min(docEl.clientWidth, win.innerWidth)
+      : hasWinInnerWidth
+        ? win.innerWidth
+        : hasDocClientWidth
+          ? docEl.clientWidth
+          : 0;
   const viewportHeight =
     typeof win.innerHeight === 'number' && win.innerHeight > 0
       ? win.innerHeight
@@ -179,6 +185,58 @@ export function collectOverflowingElements(
   const isRtl = docStyle?.direction === 'rtl';
   let anyInViewport = false;
   let firstScrollableMatch: Element | null = null;
+  const ancestorStyles: CSSStyleDeclaration[] = [];
+
+  const hasFixedContainingBlockAncestor = (): boolean => {
+    for (let i = 0; i < ancestorStyles.length; i += 1) {
+      if (createsFixedContainingBlock(ancestorStyles[i])) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const checkAndRecordOverflow = (
+    el: Element,
+    style: CSSStyleDeclaration,
+    currentShadowRoot: ShadowRoot | null,
+    isFixed: boolean,
+    isViewportFixed: boolean,
+    isClippedByAncestor: boolean,
+    currentVisibleBounds: RectBounds | null,
+    cachedRect?: DOMRect
+  ): DOMRect | undefined => {
+    if (
+      isClippedByAncestor ||
+      style.display === 'contents' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    ) {
+      return cachedRect;
+    }
+
+    const rect = cachedRect ?? el.getBoundingClientRect();
+    if (!(rect.width > 0 || rect.height > 0)) {
+      return rect;
+    }
+
+    const left = isFixed ? rect.left : rect.left + scrollLeft;
+    const right = isFixed ? rect.right : rect.right + scrollLeft;
+    const overflows = isRtl ? left < -1 : right > clientWidth + 1;
+    if (overflows) {
+      elements.add(el);
+      if (!anyInViewport && isRectIntersecting(rect, currentVisibleBounds)) {
+        anyInViewport = true;
+      }
+      if (!isViewportFixed && firstScrollableMatch === null) {
+        firstScrollableMatch = el;
+      }
+      if (currentShadowRoot) {
+        shadowRoots.add(currentShadowRoot);
+      }
+    }
+    return rect;
+  };
 
   const walk = (
     el: Element,
@@ -200,6 +258,40 @@ export function collectOverflowingElements(
     const isSvgElement = el.namespaceURI === SVG_NS;
     if (isSvgElement && tag !== 'SVG') return;
 
+    const isSvgRoot = tag === 'SVG';
+    let shadow: ShadowRoot | null | undefined;
+    let shadowChildren: HTMLCollection | undefined;
+    let lightChildren: HTMLCollection | undefined;
+    let isLeaf = isSvgRoot;
+
+    if (!isSvgRoot) {
+      shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+      shadowChildren = shadow?.children;
+      lightChildren = el.children;
+      const hasShadowChildren = Boolean(shadowChildren && shadowChildren.length > 0);
+      const hasLightChildren = Boolean(lightChildren && lightChildren.length > 0);
+      isLeaf = !hasShadowChildren && !hasLightChildren;
+    }
+
+    // Only short-circuit leaves via rect when not inside a clipping flow container;
+    // when clippedFlow is true, checking style first preserves zero rect reads for
+    // clipped static/relative/sticky descendants (e.g. off-screen carousel/drawer items).
+    let cachedRect: DOMRect | undefined;
+    if (isLeaf && !clippedFlow) {
+      const rect = el.getBoundingClientRect();
+      if (!(rect.width > 0 || rect.height > 0)) {
+        return;
+      }
+
+      const canOverflow = isRtl
+        ? Math.min(rect.left, rect.left + scrollLeft) < -1
+        : Math.max(rect.right, rect.right + scrollLeft) > clientWidth + 1;
+      if (!canOverflow) {
+        return;
+      }
+      cachedRect = rect;
+    }
+
     const style = getStyle(el);
     if (style.display === 'none' || isZeroOpacity(style.opacity)) {
       return;
@@ -207,8 +299,14 @@ export function collectOverflowingElements(
 
     const isFixed = style.position === 'fixed';
     const isAbsolute = style.position === 'absolute';
+    const effectiveInFixedCB =
+      inFixedContainingBlock ||
+      (!insideViewportFixed &&
+        isFixed &&
+        style.display !== 'contents' &&
+        hasFixedContainingBlockAncestor());
     const isViewportFixed =
-      insideViewportFixed || (isFixed && !inFixedContainingBlock && style.display !== 'contents');
+      insideViewportFixed || (isFixed && !effectiveInFixedCB && style.display !== 'contents');
     const isClippedByAncestor = isFixed
       ? clippedFixed
       : isAbsolute
@@ -220,37 +318,25 @@ export function collectOverflowingElements(
         ? visibleAbs
         : visibleFlow;
 
+    const measuredRect = checkAndRecordOverflow(
+      el,
+      style,
+      currentShadowRoot,
+      isFixed,
+      isViewportFixed,
+      isClippedByAncestor,
+      currentVisibleBounds,
+      cachedRect
+    );
+
+    if (isLeaf) {
+      return;
+    }
+
     const overflowX = style.overflowX || style.overflow || 'visible';
     const overflowY = style.overflowY || style.overflow || 'visible';
     const clipsX = CLIPPING_OVERFLOW_VALUES.has(overflowX);
     const clipsY = CLIPPING_OVERFLOW_VALUES.has(overflowY);
-    const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
-
-    let measuredRect: DOMRect | null = null;
-    if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
-      measuredRect = el.getBoundingClientRect();
-      if (measuredRect.width > 0 || measuredRect.height > 0) {
-        const left = isFixed ? measuredRect.left : measuredRect.left + scrollLeft;
-        const right = isFixed ? measuredRect.right : measuredRect.right + scrollLeft;
-        const overflows = isRtl ? left < -1 : right > clientWidth + 1;
-        if (overflows) {
-          elements.add(el);
-          if (!anyInViewport && isRectIntersecting(measuredRect, currentVisibleBounds)) {
-            anyInViewport = true;
-          }
-          if (!isViewportFixed && firstScrollableMatch === null) {
-            firstScrollableMatch = el;
-          }
-          if (currentShadowRoot) {
-            shadowRoots.add(currentShadowRoot);
-          }
-        }
-      }
-    }
-
-    if (tag === 'SVG') {
-      return;
-    }
 
     // If `el` escaped an ancestor clip (e.g. unclipped fixed/absolute), its subtree
     // is no longer subject to the escaped ancestor clip(s).
@@ -259,10 +345,25 @@ export function collectOverflowingElements(
     const effectiveClippedFixed = isClippedByAncestor ? clippedFixed : false;
 
     const nextClippedFlow = effectiveClippedFlow || clipsX;
-    const fixedCB = createsFixedContainingBlock(style);
-    const absCB = isPositioned(style) || fixedCB;
-    const nextClippedAbs = effectiveClippedAbs || (nextClippedFlow && absCB);
-    const nextClippedFixed = effectiveClippedFixed || (nextClippedFlow && fixedCB);
+    let nextClippedAbs = effectiveClippedAbs;
+    let nextClippedFixed = effectiveClippedFixed;
+    let fixedCB: boolean | undefined;
+    const getFixedCB = (): boolean => {
+      if (fixedCB === undefined) {
+        fixedCB = createsFixedContainingBlock(style);
+      }
+      return fixedCB;
+    };
+
+    if (nextClippedFlow) {
+      if (!nextClippedAbs && isPositioned(style)) {
+        nextClippedAbs = true;
+      }
+      if ((!nextClippedFixed || !nextClippedAbs) && getFixedCB()) {
+        nextClippedFixed = true;
+        nextClippedAbs = true;
+      }
+    }
 
     if (nextClippedFlow && nextClippedAbs && nextClippedFixed) {
       return;
@@ -273,15 +374,23 @@ export function collectOverflowingElements(
       const clipRect = measuredRect ?? el.getBoundingClientRect();
       nextVisibleFlow = intersectBounds(currentVisibleBounds, clipRect, clipsX, clipsY);
     }
-    const nextVisibleAbs = absCB ? nextVisibleFlow : visibleAbs;
-    const nextVisibleFixed = fixedCB ? nextVisibleFlow : visibleFixed;
-    const nextInFixedContainingBlock = inFixedContainingBlock || fixedCB;
+    const nextVisibleAbs =
+      nextVisibleFlow !== visibleAbs && (isPositioned(style) || getFixedCB())
+        ? nextVisibleFlow
+        : visibleAbs;
+    const nextVisibleFixed =
+      nextVisibleFlow !== visibleFixed && getFixedCB() ? nextVisibleFlow : visibleFixed;
+    const nextInFixedContainingBlock = effectiveInFixedCB || fixedCB === true;
 
-    const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (shadow && shadow.children) {
-      for (const child of Array.from(shadow.children)) {
+    const pushedStyle = !nextInFixedContainingBlock;
+    if (pushedStyle) {
+      ancestorStyles.push(style);
+    }
+
+    if (shadow && shadowChildren) {
+      for (let i = 0; i < shadowChildren.length; i += 1) {
         walk(
-          child,
+          shadowChildren[i],
           shadow,
           nextClippedFlow,
           nextClippedAbs,
@@ -295,10 +404,10 @@ export function collectOverflowingElements(
       }
     }
 
-    if (el.children) {
-      for (const child of Array.from(el.children)) {
+    if (lightChildren) {
+      for (let i = 0; i < lightChildren.length; i += 1) {
         walk(
-          child,
+          lightChildren[i],
           currentShadowRoot,
           nextClippedFlow,
           nextClippedAbs,
@@ -311,12 +420,17 @@ export function collectOverflowingElements(
         );
       }
     }
+
+    if (pushedStyle) {
+      ancestorStyles.pop();
+    }
   };
 
-  if (root.children) {
-    for (const child of Array.from(root.children)) {
+  const rootChildren = root.children;
+  if (rootChildren) {
+    for (let i = 0; i < rootChildren.length; i += 1) {
       walk(
-        child,
+        rootChildren[i],
         null,
         false,
         false,
@@ -339,7 +453,7 @@ export interface OverflowHighlighter {
   apply: () => boolean;
   clear: () => void;
   toggle: () => boolean;
-  scheduleSync: () => void;
+  scheduleSync: (overflowPx?: number) => void;
 }
 
 export interface OverflowHighlighterOptions {
@@ -511,9 +625,12 @@ export function createOverflowHighlighter(
     return apply();
   };
 
-  const scheduleSync = (): void => {
+  const scheduleSync = (measuredOverflowPx?: number): void => {
     if (!active) return;
-    const overflowPx = measureHorizontalOverflowPx(doc);
+    const overflowPx =
+      typeof measuredOverflowPx === 'number' && Number.isFinite(measuredOverflowPx)
+        ? measuredOverflowPx
+        : measureHorizontalOverflowPx(doc);
     if (overflowPx <= 0) {
       clear();
       return;

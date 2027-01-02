@@ -527,6 +527,53 @@ describe('options live sync, conflict preservation, and error handling', () => {
     expect(syncToggle.checked).toBe(false);
     expect(consoleErrorSpy).toHaveBeenCalled();
   });
+
+  it('disabling #opt-sync-enabled on a secondary device snapshots cloud presets and settings in one local.set call', async () => {
+    const h = await setupOptionsHarness({ initialSettings: { syncEnabled: true } });
+    // Simulate a secondary device where storage.sync is ahead of install-time storage.local
+    const cloudPresets: Preset[] = [
+      { id: 'cloud-a', title: 'Cloud A', width: 1600, height: 900, target: 'viewport', icon: 'desktop', alignment: 'center' },
+      { id: 'cloud-b', title: 'Cloud B', width: 414, height: 896, target: 'viewport', icon: 'mobile', alignment: 'center' },
+    ];
+    h.syncStore[STORAGE_KEYS.PRESETS] = structuredClone(cloudPresets);
+    h.syncStore[STORAGE_KEYS.SETTINGS] = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: true,
+      tooltipPosition: 'top-left',
+      language: 'en',
+    };
+    h.localStore[STORAGE_KEYS.PRESETS] = [
+      { id: 'stale-local', title: 'Stale Local', width: 800, height: 600, target: 'viewport', icon: 'tablet', alignment: 'center' },
+    ];
+    h.localStore[STORAGE_KEYS.SETTINGS] = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: true,
+      tooltipPosition: 'bottom-right',
+      language: 'en',
+    };
+
+    const localSetSpy = vi.spyOn(
+      (globalThis as unknown as { chrome: { storage: { local: { set: (items: Record<string, unknown>) => Promise<void> } } } }).chrome.storage.local,
+      'set'
+    );
+    localSetSpy.mockClear();
+
+    const syncToggle = h.getEl('opt-sync-enabled');
+    syncToggle.checked = false;
+    await syncToggle.dispatchEvent('change');
+    await flushAsync();
+
+    expect(localSetSpy).toHaveBeenCalledTimes(1);
+    expect(h.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(false);
+    expect((h.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
+      'cloud-a',
+      'cloud-b',
+    ]);
+    expect((h.localStore[STORAGE_KEYS.SETTINGS] as Settings).syncEnabled).toBe(false);
+    expect((h.localStore[STORAGE_KEYS.SETTINGS] as Settings).tooltipPosition).toBe('top-left');
+    expect(h.getRenderedPresetIds()).toEqual(['cloud-a', 'cloud-b']);
+    expect(syncToggle.checked).toBe(false);
+  });
 });
 
 interface ShortcutFakeElement {

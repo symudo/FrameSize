@@ -1,4 +1,9 @@
-import { $, createToastController, getWindowScreenWorkArea } from '../shared/dom';
+import {
+  $,
+  createDimensionFormErrorController,
+  createToastController,
+  getWindowScreenWorkArea,
+} from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, MIN_WINDOW_SIZE } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
@@ -678,6 +683,9 @@ function bindStepKeys(input: HTMLInputElement): void {
     const delta = ev.key === 'ArrowUp' ? 10 : -10;
     const next = Math.max(MIN_WINDOW_SIZE, Math.min(9999, Math.round(cur + delta)));
     input.value = String(next);
+    if (typeof Event === 'function' && typeof input.dispatchEvent === 'function') {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   });
 }
 
@@ -798,8 +806,17 @@ function bindEvents(): void {
 
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
+  const customFormError = createDimensionFormErrorController({
+    errorId: 'custom-form-error',
+    widthInputId: 'input-width',
+    heightInputId: 'input-height',
+    minSize: MIN_WINDOW_SIZE,
+  });
   bindStepKeys(wInput);
   bindStepKeys(hInput);
+
+  wInput.addEventListener('input', customFormError.clear);
+  hInput.addEventListener('input', customFormError.clear);
 
   // 键盘流：未聚焦输入框时可用 ↑ / ↓ 在预设按钮间移动真实 DOM 焦点，Enter / Space 由原生 button 触发
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -837,9 +854,10 @@ function bindEvents(): void {
     ev.preventDefault();
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showToast(t('invalidSize'));
+      customFormError.show(t('invalidSize'));
       return;
     }
+    customFormError.clear();
     try {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
@@ -866,9 +884,10 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btn-save-custom').addEventListener('click', async () => {
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showToast(t('invalidSize'));
+      customFormError.show(t('invalidSize'));
       return;
     }
+    customFormError.clear();
     await saveNewPreset(parsed.width, parsed.height, customTarget);
   });
 }
