@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  collectOverflowingElements,
   createOverflowHighlighter,
   measureHorizontalOverflowPx,
   OVERFLOW_ATTR,
@@ -1586,6 +1587,281 @@ describe('content overflow detection & highlighting', () => {
 
     expect(trappedFixed.getAttribute(OVERFLOW_ATTR)).toBeNull();
     expect(trappedFixedRead).toBe(false);
+  });
+
+  it('skips getComputedStyle for non-overflowing and zero-size leaf elements while checking overflowing leaves', () => {
+    const safeLeaf = new FakeNode({
+      rect: { left: 0, right: 400, width: 400, height: 32 },
+    });
+    const zeroSizeLeaf = new FakeNode({
+      rect: { left: 1500, right: 1500, width: 0, height: 0 },
+    });
+    const safeSvgChild = new FakeNode({
+      tagName: 'path',
+      namespaceURI: 'http://www.w3.org/2000/svg',
+      rect: { left: 0, right: 200, width: 200, height: 20 },
+    });
+    const safeSvg = new FakeNode({
+      tagName: 'svg',
+      namespaceURI: 'http://www.w3.org/2000/svg',
+      rect: { left: 0, right: 200, width: 200, height: 20 },
+      children: [safeSvgChild],
+    });
+    const overflowLeaf = new FakeNode({
+      rect: { left: 0, right: 1200, width: 1200, height: 32 },
+    });
+    const displayContentsLeaf = new FakeNode({
+      rect: { left: 0, right: 1200, width: 1200, height: 32 },
+      style: { display: 'contents' },
+    });
+    const collapsedLeaf = new FakeNode({
+      rect: { left: 0, right: 1200, width: 1200, height: 32 },
+      style: { visibility: 'collapse' },
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [
+        safeLeaf,
+        zeroSizeLeaf,
+        safeSvg,
+        overflowLeaf,
+        displayContentsLeaf,
+        collapsedLeaf,
+      ],
+    });
+
+    const styledNodes = new Set<unknown>();
+    const origGetComputedStyle = env.win.getComputedStyle.bind(env.win);
+    env.win.getComputedStyle = ((el: Element) => {
+      styledNodes.add(el);
+      return origGetComputedStyle(el);
+    }) as typeof env.win.getComputedStyle;
+
+    const result = collectOverflowingElements(env.doc, env.win);
+
+    expect(styledNodes.has(safeLeaf)).toBe(false);
+    expect(styledNodes.has(zeroSizeLeaf)).toBe(false);
+    expect(styledNodes.has(safeSvg)).toBe(false);
+    expect(styledNodes.has(overflowLeaf)).toBe(true);
+    expect(styledNodes.has(displayContentsLeaf)).toBe(true);
+    expect(styledNodes.has(collapsedLeaf)).toBe(true);
+
+    expect(result.elements.size).toBe(1);
+    expect(result.elements.has(overflowLeaf as unknown as Element)).toBe(true);
+  });
+
+  it('skips createsFixedContainingBlock property reads on unclipped containers while still pruning clipped containers', () => {
+    const unclippedChild = new FakeNode({
+      rect: { left: 0, right: 500, width: 500, height: 24 },
+    });
+    const unclippedContainer = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 100 },
+      style: { overflowX: 'visible' },
+      children: [unclippedChild],
+    });
+
+    const trappedChild = new FakeNode({
+      rect: { left: 0, right: 1500, width: 1500, height: 24 },
+      style: { position: 'fixed' },
+    });
+    const clippedContainer = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 100 },
+      style: { overflowX: 'hidden', transform: 'translateZ(0)' },
+      children: [trappedChild],
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [unclippedContainer, clippedContainer],
+    });
+
+    const fixedCbProps = new Set([
+      'transform',
+      'filter',
+      'perspective',
+      'backdropFilter',
+      'webkitBackdropFilter',
+      'contain',
+      'willChange',
+    ]);
+    const checkedFixedCbNodes = new Set<unknown>();
+    const origGetComputedStyle = env.win.getComputedStyle.bind(env.win);
+    env.win.getComputedStyle = ((el: Element) => {
+      const base = origGetComputedStyle(el);
+      return new Proxy(base, {
+        get(target, prop, receiver) {
+          if (typeof prop === 'string' && fixedCbProps.has(prop)) {
+            checkedFixedCbNodes.add(el);
+          }
+          return Reflect.get(target, prop, receiver);
+        },
+      });
+    }) as typeof env.win.getComputedStyle;
+
+    const result = collectOverflowingElements(env.doc, env.win);
+
+    expect(checkedFixedCbNodes.has(unclippedContainer)).toBe(false);
+    expect(checkedFixedCbNodes.has(clippedContainer)).toBe(true);
+    expect(result.elements.has(trappedChild as unknown as Element)).toBe(false);
+  });
+
+  it('reports overflowing fixed and scrolled leaves accurately in LTR and RTL modes', () => {
+    const ltrSafeLeaf = new FakeNode({
+      rect: { left: 0, right: 500, width: 500, height: 24 },
+    });
+    const ltrFixedInViewport = new FakeNode({
+      rect: { left: 0, right: 950, width: 950, height: 48 },
+      style: { position: 'fixed' },
+    });
+    const ltrFixedOverflowing = new FakeNode({
+      rect: { left: 850, right: 1080, width: 230, height: 48 },
+      style: { position: 'fixed' },
+    });
+    const ltrScrolledOverflowing = new FakeNode({
+      rect: { left: -200, right: 950, width: 1150, height: 24 },
+      style: { position: 'static' },
+    });
+
+    const ltrEnv = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      scrollX: 200,
+      direction: 'ltr',
+      bodyChildren: [
+        ltrSafeLeaf,
+        ltrFixedInViewport,
+        ltrFixedOverflowing,
+        ltrScrolledOverflowing,
+      ],
+    });
+    const ltrStyled = new Set<unknown>();
+    const origLtrStyle = ltrEnv.win.getComputedStyle.bind(ltrEnv.win);
+    ltrEnv.win.getComputedStyle = ((el: Element) => {
+      ltrStyled.add(el);
+      return origLtrStyle(el);
+    }) as typeof ltrEnv.win.getComputedStyle;
+
+    const ltrResult = collectOverflowingElements(ltrEnv.doc, ltrEnv.win);
+    expect(ltrStyled.has(ltrSafeLeaf)).toBe(false);
+    expect(ltrResult.elements.has(ltrSafeLeaf as unknown as Element)).toBe(false);
+    expect(ltrResult.elements.has(ltrFixedInViewport as unknown as Element)).toBe(false);
+    expect(ltrResult.elements.has(ltrFixedOverflowing as unknown as Element)).toBe(true);
+    expect(ltrResult.elements.has(ltrScrolledOverflowing as unknown as Element)).toBe(true);
+
+    const rtlSafeLeaf = new FakeNode({
+      rect: { left: 300, right: 900, width: 600, height: 24 },
+    });
+    const rtlFixedInViewport = new FakeNode({
+      rect: { left: 50, right: 1000, width: 950, height: 48 },
+      style: { position: 'fixed' },
+    });
+    const rtlFixedOverflowing = new FakeNode({
+      rect: { left: -80, right: 200, width: 280, height: 48 },
+      style: { position: 'fixed' },
+    });
+    const rtlScrolledOverflowing = new FakeNode({
+      rect: { left: 50, right: 1200, width: 1150, height: 24 },
+      style: { position: 'static' },
+    });
+
+    const rtlEnv = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      scrollX: -200,
+      direction: 'rtl',
+      bodyChildren: [
+        rtlSafeLeaf,
+        rtlFixedInViewport,
+        rtlFixedOverflowing,
+        rtlScrolledOverflowing,
+      ],
+    });
+    const rtlStyled = new Set<unknown>();
+    const origRtlStyle = rtlEnv.win.getComputedStyle.bind(rtlEnv.win);
+    rtlEnv.win.getComputedStyle = ((el: Element) => {
+      rtlStyled.add(el);
+      return origRtlStyle(el);
+    }) as typeof rtlEnv.win.getComputedStyle;
+
+    const rtlResult = collectOverflowingElements(rtlEnv.doc, rtlEnv.win);
+    expect(rtlStyled.has(rtlSafeLeaf)).toBe(false);
+    expect(rtlResult.elements.has(rtlSafeLeaf as unknown as Element)).toBe(false);
+    expect(rtlResult.elements.has(rtlFixedInViewport as unknown as Element)).toBe(false);
+    expect(rtlResult.elements.has(rtlFixedOverflowing as unknown as Element)).toBe(true);
+    expect(rtlResult.elements.has(rtlScrolledOverflowing as unknown as Element)).toBe(true);
+  });
+
+  it('preserves zero getBoundingClientRect reads for clipped static leaves while still detecting escaping positioned leaves', () => {
+    let clippedLeafRectReads = 0;
+    const clippedCarouselItem = new FakeNode({
+      rect: { left: 1200, right: 1600, width: 400, height: 120 },
+      style: { position: 'static' },
+    });
+    clippedCarouselItem.onReadRect = () => {
+      clippedLeafRectReads += 1;
+    };
+
+    const escapingAbsLeaf = new FakeNode({
+      rect: { left: 900, right: 1300, width: 400, height: 40 },
+      style: { position: 'absolute' },
+    });
+
+    const staticCarousel = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 120 },
+      style: { overflowX: 'hidden', position: 'static' },
+      children: [clippedCarouselItem, escapingAbsLeaf],
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1300,
+      bodyChildren: [staticCarousel],
+    });
+
+    const result = collectOverflowingElements(env.doc, env.win);
+
+    expect(clippedLeafRectReads).toBe(0);
+    expect(result.elements.has(clippedCarouselItem as unknown as Element)).toBe(false);
+    expect(result.elements.has(escapingAbsLeaf as unknown as Element)).toBe(true);
+  });
+
+  it('does not read shadowRoot or children on SVG root elements', () => {
+    const svgRoot = new FakeNode({
+      tagName: 'svg',
+      namespaceURI: 'http://www.w3.org/2000/svg',
+      rect: { left: 0, right: 200, width: 200, height: 20 },
+    });
+
+    let shadowRootReads = 0;
+    let childrenReads = 0;
+    Object.defineProperty(svgRoot, 'shadowRoot', {
+      configurable: true,
+      get() {
+        shadowRootReads += 1;
+        return null;
+      },
+    });
+    Object.defineProperty(svgRoot, 'children', {
+      configurable: true,
+      get() {
+        childrenReads += 1;
+        return [];
+      },
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [svgRoot],
+    });
+
+    collectOverflowingElements(env.doc, env.win);
+
+    expect(shadowRootReads).toBe(0);
+    expect(childrenReads).toBe(0);
   });
 });
 
