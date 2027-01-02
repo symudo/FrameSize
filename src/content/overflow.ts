@@ -256,7 +256,7 @@ export interface OverflowHighlighter {
   apply: () => boolean;
   clear: () => void;
   toggle: () => boolean;
-  scheduleSync: () => void;
+  scheduleSync: (overflowPx?: number) => void;
 }
 
 export interface OverflowHighlighterOptions {
@@ -406,9 +406,12 @@ export function createOverflowHighlighter(
     return apply();
   };
 
-  const scheduleSync = (): void => {
+  const scheduleSync = (measuredOverflowPx?: number): void => {
     if (!active) return;
-    const overflowPx = measureHorizontalOverflowPx(doc);
+    const overflowPx =
+      typeof measuredOverflowPx === 'number' && Number.isFinite(measuredOverflowPx)
+        ? measuredOverflowPx
+        : measureHorizontalOverflowPx(doc);
     if (overflowPx <= 0) {
       clear();
       return;

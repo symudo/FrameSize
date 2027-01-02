@@ -1470,6 +1470,85 @@ describe('content overflow detection & highlighting', () => {
     expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBeNull();
   });
 
+  it('reuses pre-measured overflowPx in scheduleSync without re-reading layout while staying backward compatible', () => {
+    const wideEl = new FakeNode({ rect: { left: 0, right: 1200, width: 1200, height: 40 } });
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [wideEl],
+    });
+
+    let layoutReads = 0;
+    let currentScrollWidth = 1200;
+    let currentClientWidth = 1000;
+    Object.defineProperty(env.docEl, 'scrollWidth', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1;
+        return currentScrollWidth;
+      },
+      set: (v: number) => {
+        currentScrollWidth = v;
+      },
+    });
+    Object.defineProperty(env.docEl, 'clientWidth', {
+      configurable: true,
+      get: () => {
+        layoutReads += 1;
+        return currentClientWidth;
+      },
+      set: (v: number) => {
+        currentClientWidth = v;
+      },
+    });
+
+    const highlighter = createOverflowHighlighter({ doc: env.doc, win: env.win, debounceMs: 120 });
+    highlighter.apply();
+    expect(highlighter.isActive()).toBe(true);
+
+    // Passing pre-measured overflowPx > 0 skips measureHorizontalOverflowPx(doc)
+    layoutReads = 0;
+    highlighter.scheduleSync(200);
+    expect(layoutReads).toBe(0);
+    expect(env.timers.filter((t) => !t.cleared)).toHaveLength(1);
+
+    // Passing pre-measured overflowPx === 0 clears immediately without reading layout
+    layoutReads = 0;
+    highlighter.scheduleSync(0);
+    expect(layoutReads).toBe(0);
+    expect(highlighter.isActive()).toBe(false);
+    expect(wideEl.getAttribute(OVERFLOW_ATTR)).toBeNull();
+
+    // Omitting overflowPx remains backward compatible and reads layout
+    highlighter.apply();
+    layoutReads = 0;
+    currentScrollWidth = 1000;
+    highlighter.scheduleSync();
+    expect(layoutReads).toBe(2); // scrollWidth + clientWidth
+    expect(highlighter.isActive()).toBe(false);
+
+    // Non-finite values (NaN / Infinity) fall back to measureHorizontalOverflowPx(doc)
+    currentScrollWidth = 1200;
+    highlighter.apply();
+    expect(highlighter.isActive()).toBe(true);
+
+    layoutReads = 0;
+    currentScrollWidth = 1000;
+    highlighter.scheduleSync(Number.NaN);
+    expect(layoutReads).toBe(2);
+    expect(highlighter.isActive()).toBe(false);
+
+    currentScrollWidth = 1200;
+    highlighter.apply();
+    expect(highlighter.isActive()).toBe(true);
+
+    layoutReads = 0;
+    currentScrollWidth = 1000;
+    highlighter.scheduleSync(Number.POSITIVE_INFINITY);
+    expect(layoutReads).toBe(2);
+    expect(highlighter.isActive()).toBe(false);
+  });
+
   it('ignores left off-screen elements in LTR pages (skip-link, collapsed drawer, sr-only) and checks left side in RTL pages', () => {
     const skipLink = new FakeNode({
       rect: { left: -9999, right: -9899, width: 100, height: 24 },
@@ -2095,6 +2174,10 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
     for (const fn of windowListeners.get('resize') ?? []) fn();
   };
 
+  const dispatchPageHide = () => {
+    for (const fn of windowListeners.get('pagehide') ?? []) fn();
+  };
+
   const setHidden = (hidden: boolean, fireVisibilityChange = true) => {
     doc.hidden = hidden;
     if (fireVisibilityChange) {
@@ -2119,11 +2202,13 @@ async function setupContentEnv(opts: ContentEnvOptions = {}) {
   return {
     win,
     doc,
+    documentElement,
     rafQueue,
     requestAnimationFrameMock,
     cancelAnimationFrameMock,
     getTooltipEl,
     dispatchResize,
+    dispatchPageHide,
     setHidden,
     flushAnimationFrames,
     sendRuntimeMessage,
@@ -2165,9 +2250,12 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     expect(env.requestAnimationFrameMock).not.toHaveBeenCalled();
     expect(env.getTooltipEl()).toBeNull();
 
-    // A genuine resize while visible shows the HUD normally
+    // A genuine resize while visible shows the HUD normally (resize rAF -> show rAF)
     env.dispatchResize(1440, 900);
     expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+    env.flushAnimationFrames();
+    expect(env.getTooltipEl()).not.toBeNull();
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(2);
     env.flushAnimationFrames();
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
   });
@@ -2177,13 +2265,16 @@ describe('content HUD visibility and animation frame lifecycle', () => {
 
     env.dispatchResize(1024, 768);
     expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
-    const scheduledRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
-    expect(env.rafQueue.has(scheduledRafId)).toBe(true);
+    // Flush resize rAF so showTooltip runs, starts hideTimer, and queues showRafId
+    env.flushAnimationFrames();
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(2);
+    const showRafId = env.requestAnimationFrameMock.mock.results[1].value as number;
+    expect(env.rafQueue.has(showRafId)).toBe(true);
 
-    // Simulate hideTimer expiring before rAF executes (e.g. background tab throttling)
+    // Simulate hideTimer expiring before show rAF executes (e.g. background tab throttling)
     vi.advanceTimersByTime(DEFAULT_SETTINGS.tooltipDuration);
 
-    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(scheduledRafId);
+    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(showRafId);
     expect(env.rafQueue.size).toBe(0);
 
     // Flushing rAF afterwards must not leave .visible stuck on the tooltip
@@ -2191,47 +2282,167 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(false);
   });
 
-  it('cancels prior showRafId on rapid consecutive resizes on a visible tab', async () => {
+  it('coalesces multiple resize events within one frame into a single HUD update and preserves .visible on subsequent frames', async () => {
     const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
 
+    let overflowReads = 0;
+    let scrollW = 1280;
+    let clientW = 1280;
+    Object.defineProperty(env.documentElement, 'scrollWidth', {
+      configurable: true,
+      get: () => {
+        overflowReads += 1;
+        return scrollW;
+      },
+      set: (v: number) => {
+        scrollW = v;
+      },
+    });
+    Object.defineProperty(env.documentElement, 'clientWidth', {
+      configurable: true,
+      get: () => clientW,
+      set: (v: number) => {
+        clientW = v;
+      },
+    });
+
+    // Three rapid resizes in the same animation frame coalesce into one rAF
     env.dispatchResize(1100, 800);
-    const firstRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
-
     env.dispatchResize(1000, 750);
-    const secondRafId = env.requestAnimationFrameMock.mock.results[1].value as number;
-
     env.dispatchResize(900, 700);
-    const thirdRafId = env.requestAnimationFrameMock.mock.results[2].value as number;
 
-    expect(env.cancelAnimationFrameMock).toHaveBeenCalledTimes(2);
-    expect(env.cancelAnimationFrameMock).toHaveBeenNthCalledWith(1, firstRafId);
-    expect(env.cancelAnimationFrameMock).toHaveBeenNthCalledWith(2, secondRafId);
-    expect([...env.rafQueue.keys()]).toEqual([thirdRafId]);
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+    expect(env.getTooltipEl()).toBeNull();
+    expect(overflowReads).toBe(0);
 
+    // Flushing the resize frame performs one measurement and renders the latest dimensions
     env.flushAnimationFrames();
-    expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
+    expect(overflowReads).toBe(1);
+    const tip = env.getTooltipEl();
+    expect(tip).not.toBeNull();
+    expect(tip?.children[0].children[1].textContent).toBe('900 × 700');
+    expect(tip?.classList.contains('visible')).toBe(false);
+
+    // First show schedules showRafId for the fade-in transition
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(2);
+    env.flushAnimationFrames();
+    expect(tip?.classList.contains('visible')).toBe(true);
+
+    // Subsequent resize while already visible preserves .visible and does not schedule showRafId
+    env.dispatchResize(880, 700);
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(3);
+    env.flushAnimationFrames();
+    expect(overflowReads).toBe(2);
+    expect(tip?.children[0].children[1].textContent).toBe('880 × 700');
+    expect(tip?.classList.contains('visible')).toBe(true);
+    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(3);
 
     vi.advanceTimersByTime(DEFAULT_SETTINGS.tooltipDuration);
-    expect(env.getTooltipEl()?.classList.contains('visible')).toBe(false);
+    expect(tip?.classList.contains('visible')).toBe(false);
+  });
+
+  it('reads horizontal overflow before any Shadow DOM creation or mutation in showTooltip', async () => {
+    const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
+
+    const ops: string[] = [];
+    let scrollW = 1400;
+    let clientW = 1280;
+    Object.defineProperty(env.documentElement, 'scrollWidth', {
+      configurable: true,
+      get: () => {
+        ops.push('read:scrollWidth');
+        return scrollW;
+      },
+      set: (v: number) => {
+        scrollW = v;
+      },
+    });
+    Object.defineProperty(env.documentElement, 'clientWidth', {
+      configurable: true,
+      get: () => {
+        ops.push('read:clientWidth');
+        return clientW;
+      },
+      set: (v: number) => {
+        clientW = v;
+      },
+    });
+
+    const origCreateElement = env.doc.createElement;
+    env.doc.createElement = (tag: string) => {
+      ops.push(`write:createElement:${tag}`);
+      return origCreateElement(tag);
+    };
+
+    // First show: measureHorizontalOverflowPx must run before ensureTooltipDom creates any element
+    env.dispatchResize(1200, 800);
+    env.flushAnimationFrames();
+
+    const firstWriteIdx = ops.findIndex((o) => o.startsWith('write:'));
+    const lastReadIdx = Math.max(ops.lastIndexOf('read:scrollWidth'), ops.lastIndexOf('read:clientWidth'));
+    expect(lastReadIdx).toBeGreaterThanOrEqual(0);
+    expect(firstWriteIdx).toBeGreaterThan(lastReadIdx);
+
+    // Flush showRafId so HUD becomes visible
+    env.flushAnimationFrames();
+    const tip = env.getTooltipEl()!;
+    expect(tip.classList.contains('visible')).toBe(true);
+
+    // Instrument Shadow DOM textContent setter for subsequent show while visible
+    const vpValEl = tip.children[0].children[1];
+    let currentVpText = vpValEl.textContent;
+    Object.defineProperty(vpValEl, 'textContent', {
+      configurable: true,
+      get: () => currentVpText,
+      set: (v: string) => {
+        ops.push(`write:vpText:${v}`);
+        currentVpText = v;
+      },
+    });
+
+    ops.length = 0;
+    env.dispatchResize(1150, 800);
+    env.flushAnimationFrames();
+
+    const secondFirstWriteIdx = ops.findIndex((o) => o.startsWith('write:'));
+    const secondLastReadIdx = Math.max(
+      ops.lastIndexOf('read:scrollWidth'),
+      ops.lastIndexOf('read:clientWidth')
+    );
+    expect(secondLastReadIdx).toBeGreaterThanOrEqual(0);
+    expect(secondFirstWriteIdx).toBeGreaterThan(secondLastReadIdx);
+    expect(ops.filter((o) => o === 'read:scrollWidth')).toHaveLength(1);
+    expect(currentVpText).toBe('1150 × 800');
   });
 
   it('cancels pending frame, clears hideTimer, and removes .visible when tab hides mid-transition or mid-display', async () => {
     const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
 
-    // Case 1: tab hides while rAF is still queued (mid-transition)
+    // Case 1: tab hides while resize rAF is pending
+    env.dispatchResize(1100, 768);
+    const pendingResizeRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
+    env.setHidden(true);
+    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(pendingResizeRafId);
+    expect(env.rafQueue.size).toBe(0);
+    expect(env.getTooltipEl()).toBeNull();
+
+    // Case 2: tab hides while show rAF is queued (mid-transition)
+    env.setHidden(false);
     env.dispatchResize(1024, 768);
-    const pendingRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
+    env.flushAnimationFrames();
+    const pendingShowRafId = env.requestAnimationFrameMock.mock.results[2].value as number;
 
     env.setHidden(true);
 
-    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(pendingRafId);
+    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(pendingShowRafId);
     expect(env.rafQueue.size).toBe(0);
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(false);
     expect(env.win.clearTimeout).toHaveBeenCalled();
 
-    // Case 2: tab becomes visible, displays HUD, then hides mid-display
+    // Case 3: tab becomes visible, displays HUD, then hides mid-display
     env.setHidden(false);
     env.dispatchResize(1366, 768);
+    env.flushAnimationFrames();
     env.flushAnimationFrames();
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
 
@@ -2243,14 +2454,36 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
 
     env.dispatchResize(1024, 768);
-    // Flip document.hidden without firing visibilitychange to test the rAF guard directly
+    env.flushAnimationFrames();
+    // Flip document.hidden without firing visibilitychange to test the show rAF guard directly
     env.setHidden(true, false);
     env.flushAnimationFrames();
 
     expect(env.getTooltipEl()?.classList.contains('visible')).toBe(false);
   });
 
-  it('gates SHOW_TOOLTIP_HINT on document.hidden while preserving visible-tab hints and QUERY_PAGE_METRICS', async () => {
+  it('cancels pending resize frame and hides HUD on pagehide', async () => {
+    const env = await setupContentEnv({ hidden: false, innerWidth: 1280, innerHeight: 800 });
+
+    // Pending resize rAF is canceled on pagehide
+    env.dispatchResize(1024, 768);
+    const pendingResizeRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
+    env.dispatchPageHide();
+    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(pendingResizeRafId);
+    expect(env.rafQueue.size).toBe(0);
+    expect(env.getTooltipEl()).toBeNull();
+
+    // Visible HUD is hidden on pagehide
+    env.dispatchResize(1120, 768);
+    env.flushAnimationFrames();
+    env.flushAnimationFrames();
+    expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
+
+    env.dispatchPageHide();
+    expect(env.getTooltipEl()?.classList.contains('visible')).toBe(false);
+  });
+
+  it('gates SHOW_TOOLTIP_HINT on document.hidden while preserving override dimensions, visible-tab hints, and QUERY_PAGE_METRICS', async () => {
     const env = await setupContentEnv({ hidden: true, innerWidth: 1280, innerHeight: 800 });
 
     const hiddenHintResp = env.sendRuntimeMessage({
@@ -2278,15 +2511,67 @@ describe('content HUD visibility and animation frame lifecycle', () => {
     });
 
     env.setHidden(false);
+    // Queue a pending resize frame, then send SHOW_TOOLTIP_HINT with override dimensions
+    env.dispatchResize(1200, 760);
+    const pendingResizeRafId = env.requestAnimationFrameMock.mock.results[0].value as number;
+
     const visibleHintResp = env.sendRuntimeMessage({
       type: 'SHOW_TOOLTIP_HINT',
       windowWidth: 1440,
       windowHeight: 900,
     });
     expect(visibleHintResp).toHaveBeenCalledWith({ ok: true });
-    expect(env.requestAnimationFrameMock).toHaveBeenCalledTimes(1);
+    expect(env.cancelAnimationFrameMock).toHaveBeenCalledWith(pendingResizeRafId);
+    const tip = env.getTooltipEl();
+    expect(tip).not.toBeNull();
+    // winValEl is inside winItemEl (index 2 -> child index 1)
+    expect(tip?.children[2].children[1].textContent).toBe('1440 × 900');
+
     env.flushAnimationFrames();
-    expect(env.getTooltipEl()?.classList.contains('visible')).toBe(true);
+    expect(tip?.classList.contains('visible')).toBe(true);
+  });
+
+  it('calls overflowHighlighter.scheduleSync directly when !settings.tooltipEnabled without queuing redundant resize rAF', async () => {
+    const env = await setupContentEnv({
+      hidden: false,
+      innerWidth: 1280,
+      innerHeight: 800,
+      settings: { tooltipEnabled: false },
+    });
+
+    // When highlight is inactive, resize schedules neither rAF nor timers and creates no tooltip DOM
+    env.dispatchResize(1100, 800);
+    env.dispatchResize(1000, 760);
+    expect(env.requestAnimationFrameMock).not.toHaveBeenCalled();
+    expect(env.win.setTimeout).not.toHaveBeenCalled();
+    expect(env.getTooltipEl()).toBeNull();
+
+    // When highlight is active, resize delegates directly to scheduleSync() so hiding the tab
+    // before the next frame does not cancel the scheduled overflow sync
+    env.win.getComputedStyle = () => ({});
+    env.documentElement.scrollWidth = 1400;
+    env.documentElement.clientWidth = 1000;
+    const toggleResp = env.sendRuntimeMessage({ type: 'TOGGLE_PAGE_OVERFLOW_HIGHLIGHT' });
+    expect(toggleResp).toHaveBeenCalledWith(
+      expect.objectContaining({ overflowHighlightActive: true })
+    );
+
+    env.dispatchResize(960, 760);
+    expect(env.requestAnimationFrameMock).not.toHaveBeenCalled();
+    expect(env.win.setTimeout).toHaveBeenCalledTimes(1);
+
+    // Hiding the tab before the next frame must not cancel scheduleSync's pending debounce timer
+    env.setHidden(true);
+    env.documentElement.scrollWidth = 960;
+    env.documentElement.clientWidth = 960;
+    vi.advanceTimersByTime(120);
+    env.flushAnimationFrames();
+
+    const metricsResp = env.sendRuntimeMessage({ type: 'QUERY_PAGE_METRICS' });
+    expect(metricsResp).toHaveBeenCalledWith(
+      expect.objectContaining({ overflowHighlightActive: false })
+    );
+    expect(env.getTooltipEl()).toBeNull();
   });
 
   it('registers pagehide cleanup listener without registering beforeunload', async () => {
