@@ -105,6 +105,7 @@ export function sanitizeSettings(raw: unknown): Settings {
   const pos = obj.tooltipPosition;
   const display = obj.tooltipDisplay;
   const lang = obj.language;
+  const theme = obj.theme;
   const dur = Number(obj.tooltipDuration);
 
   return {
@@ -139,6 +140,7 @@ export function sanitizeSettings(raw: unknown): Settings {
         ? obj.autoZoomOversized
         : DEFAULT_SETTINGS.autoZoomOversized,
     language: lang === 'auto' || lang === 'zh' || lang === 'en' ? lang : DEFAULT_SETTINGS.language,
+    theme: theme === 'system' || theme === 'light' || theme === 'dark' ? theme : DEFAULT_SETTINGS.theme,
   };
 }
 
