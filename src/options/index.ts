@@ -12,6 +12,7 @@ import {
 } from '../shared/theme';
 import { reorderItems } from '../shared/reorder';
 import {
+  areBrowserCommandsEqual,
   countShortcutConflicts,
   DEFAULT_BROWSER_COMMANDS,
   diagnosePresetShortcuts,
@@ -867,23 +868,6 @@ function renderPresetTable(): void {
     li.append(grip, icon, main, actions);
     list.appendChild(li);
   }
-}
-
-function areBrowserCommandsEqual(
-  a: readonly BrowserCommandShortcut[],
-  b: readonly BrowserCommandShortcut[]
-): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
-    if (
-      a[i].name !== b[i].name ||
-      a[i].shortcut !== b[i].shortcut ||
-      a[i].description !== b[i].description
-    ) {
-      return false;
-    }
-  }
-  return true;
 }
 
 async function refreshBrowserCommands(): Promise<void> {

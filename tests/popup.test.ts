@@ -39,6 +39,7 @@ interface FakeElement {
   focus: ReturnType<typeof vi.fn>;
   scrollIntoView: ReturnType<typeof vi.fn>;
   click: () => void;
+  submit: () => { preventDefault: ReturnType<typeof vi.fn> };
 }
 
 class FakeButtonElement {}
@@ -177,6 +178,11 @@ function createFakeElement(
     click: () => {
       for (const h of listeners.get('click') ?? []) h({ preventDefault: vi.fn() });
     },
+    submit: () => {
+      const preventDefault = vi.fn();
+      for (const h of listeners.get('submit') ?? []) h({ preventDefault });
+      return { preventDefault };
+    },
   };
 
   if (tag.toLowerCase() === 'button') {
@@ -283,6 +289,7 @@ function createPopupEnv(opts: {
     });
   const windowsGetCurrent = vi.fn().mockResolvedValue({ id: DEFAULT_DIMS.windowId });
   const sendMessage = vi.fn().mockResolvedValue({ ok: true, data: DEFAULT_DIMS });
+  const windowClose = vi.fn();
 
   const g = globalThis as Record<string, unknown>;
   delete g.browser;
@@ -295,7 +302,7 @@ function createPopupEnv(opts: {
   g.window = {
     screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1040, width: 1920, height: 1080 },
     devicePixelRatio: 1,
-    close: vi.fn(),
+    close: windowClose,
     setTimeout: globalThis.setTimeout.bind(globalThis),
     clearTimeout: globalThis.clearTimeout.bind(globalThis),
   };
@@ -322,7 +329,7 @@ function createPopupEnv(opts: {
     segWindowBtn,
     wireDocument,
     dispatchKeydown,
-    spies: { localGet, windowsGetCurrent, sendMessage },
+    spies: { localGet, windowsGetCurrent, sendMessage, windowClose },
   };
 }
 
@@ -1542,5 +1549,191 @@ describe('popup toolbar actions and retry banner', () => {
     expect(h.getEl('btn-center').title).toBe('Center current window on screen (Ctrl+Alt+C)');
     expect(h.getEl('btn-rotate').title).toBe('Swap width & height');
     expect(h.getEl('btn-undo').title).toBe('Restore previous window size');
+  });
+});
+
+describe('popup custom form submission and preset button clicks', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.resetModules();
+    cleanupPopupGlobals();
+  });
+
+  const expectedScreen = {
+    availLeft: 0,
+    availTop: 0,
+    availWidth: 1920,
+    availHeight: 1040,
+    systemDpr: 1,
+  };
+
+  it('submits #custom-form with valid dimensions, dispatches APPLY_RESIZE, and shows applied feedback', async () => {
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, language: 'en', closePopupOnResize: false },
+    });
+    const resizedDims: CurrentDimensions = {
+      ...DEFAULT_DIMS,
+      viewportWidth: 1280,
+      viewportHeight: 720,
+      windowWidth: 1296,
+      windowHeight: 808,
+    };
+    env.spies.sendMessage.mockImplementation(async (msg: { type: string }) => {
+      if (msg.type === 'APPLY_RESIZE') return { ok: true, data: resizedDims };
+      return { ok: true, data: DEFAULT_DIMS };
+    });
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    env.getEl('input-width').value = '1280';
+    env.getEl('input-height').value = '720';
+    const { preventDefault } = env.getEl('custom-form').submit();
+
+    await vi.waitFor(() => {
+      expect(env.spies.sendMessage).toHaveBeenCalledWith({
+        type: 'APPLY_RESIZE',
+        payload: {
+          width: 1280,
+          height: 720,
+          target: 'viewport',
+          alignment: 'center',
+          screen: expectedScreen,
+          windowId: 7,
+        },
+      });
+    });
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.spies.windowClose).not.toHaveBeenCalled();
+    expect(env.getEl('val-viewport').textContent).toBe('1280 × 720');
+    expect(env.getEl('toast').textContent).toBe(createTranslator('en')('appliedToast'));
+    expect(env.getEl('toast').classList.contains('show')).toBe(true);
+  });
+
+  it('closes popup on #custom-form submit when closePopupOnResize is enabled', async () => {
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, language: 'en', closePopupOnResize: true },
+    });
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    env.getEl('input-width').value = '1024';
+    env.getEl('input-height').value = '768';
+    const { preventDefault } = env.getEl('custom-form').submit();
+
+    await vi.waitFor(() => {
+      expect(env.spies.windowClose).toHaveBeenCalledTimes(1);
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.spies.sendMessage).toHaveBeenLastCalledWith({
+      type: 'APPLY_RESIZE',
+      payload: {
+        width: 1024,
+        height: 768,
+        target: 'viewport',
+        alignment: 'center',
+        screen: expectedScreen,
+        windowId: 7,
+      },
+    });
+  });
+
+  it('shows invalidSize toast and skips APPLY_RESIZE when #custom-form inputs are invalid', async () => {
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, language: 'en' },
+    });
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    const callsBefore = env.spies.sendMessage.mock.calls.length;
+    env.getEl('input-width').value = 'not-a-number';
+    env.getEl('input-height').value = '';
+    const { preventDefault } = env.getEl('custom-form').submit();
+
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(env.spies.sendMessage).toHaveBeenCalledTimes(callsBefore);
+    expect(env.getEl('toast').textContent).toBe(createTranslator('en')('invalidSize'));
+    expect(env.getEl('toast').classList.contains('show')).toBe(true);
+  });
+
+  it('shows an error toast when #custom-form APPLY_RESIZE fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, language: 'en' },
+    });
+    env.spies.sendMessage.mockImplementation(async (msg: { type: string }) => {
+      if (msg.type === 'APPLY_RESIZE') {
+        return { ok: false, error: 'Custom resize failed' };
+      }
+      return { ok: true, data: DEFAULT_DIMS };
+    });
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    env.getEl('input-width').value = '800';
+    env.getEl('input-height').value = '600';
+    env.getEl('custom-form').submit();
+
+    await vi.waitFor(() => {
+      expect(env.getEl('toast').textContent).toBe('Custom resize failed');
+    });
+    expect(errorSpy).toHaveBeenCalledWith('[FrameSize]', expect.any(Error));
+    expect(env.getEl('toast').classList.contains('show')).toBe(true);
+    expect(env.spies.windowClose).not.toHaveBeenCalled();
+  });
+
+  it('dispatches APPLY_PRESET on .preset-apply-btn and .popout-btn clicks and closes popup on pop-out', async () => {
+    const env = createPopupEnv({
+      settings: { ...DEFAULT_SETTINGS, language: 'en', closePopupOnResize: false },
+    });
+
+    vi.resetModules();
+    const { init } = await import('../src/popup/index');
+    env.wireDocument();
+    await init();
+
+    const applyButtons = env.root.querySelectorAll('#preset-list .preset-apply-btn') as FakeElement[];
+    const popoutButtons = env.root.querySelectorAll('#preset-list .popout-btn') as FakeElement[];
+    expect(applyButtons).toHaveLength(DEFAULT_PRESETS.length);
+    expect(popoutButtons).toHaveLength(DEFAULT_PRESETS.length);
+
+    // Clicking .preset-apply-btn dispatches APPLY_PRESET with popOut: false and keeps popup open
+    applyButtons[0].click();
+    await vi.waitFor(() => {
+      expect(env.spies.sendMessage).toHaveBeenCalledWith({
+        type: 'APPLY_PRESET',
+        presetId: DEFAULT_PRESETS[0].id,
+        screen: expectedScreen,
+        popOut: false,
+        windowId: 7,
+      });
+    });
+    expect(env.spies.windowClose).not.toHaveBeenCalled();
+    expect(env.getEl('toast').textContent).toBe(createTranslator('en')('appliedToast'));
+
+    // Clicking .popout-btn dispatches APPLY_PRESET with popOut: true and closes popup
+    popoutButtons[1].click();
+    await vi.waitFor(() => {
+      expect(env.spies.windowClose).toHaveBeenCalledTimes(1);
+    });
+    expect(env.spies.sendMessage).toHaveBeenLastCalledWith({
+      type: 'APPLY_PRESET',
+      presetId: DEFAULT_PRESETS[1].id,
+      screen: expectedScreen,
+      popOut: true,
+      windowId: 7,
+    });
   });
 });

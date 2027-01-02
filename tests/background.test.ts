@@ -491,6 +491,7 @@ function createMockChromeEnv(opts: MockEnvOptions = {}) {
       localGet,
       sessionGet,
       sessionSet,
+      sessionRemove,
       windowsGet,
       windowsGetLastFocused,
       windowsUpdate,
@@ -1407,5 +1408,180 @@ describe('background reload recovery and uninjected auto-zoom', () => {
 
     expect(countMetricCalls()).toBe(7);
     expect(dims.pageStatus).toBe('needs-reload');
+  });
+});
+
+describe('UNDO_RESIZE, MAXIMIZE_WINDOW, and RESET_ZOOM handlers', () => {
+  afterEach(() => {
+    vi.resetModules();
+    const g = globalThis as unknown as { chrome?: unknown; browser?: unknown };
+    delete g.chrome;
+    delete g.browser;
+  });
+
+  it('UNDO_RESIZE restores normal bounds, restores tab zoom, clears matching auto-zoom origin, and notifies tooltip', async () => {
+    const env = createMockChromeEnv({
+      window: { width: 1000, height: 700, left: 200, top: 150, state: 'normal' },
+      zoom: 0.75,
+      autoZoomMap: { '101': 1 },
+    });
+    env.sessionStore.framesize_undo_win_1 = [
+      {
+        width: 1296,
+        height: 808,
+        left: 100,
+        top: 100,
+        state: 'normal',
+        tabId: 101,
+        zoom: 1,
+      },
+    ];
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const dims = (await handleMessage({
+      type: 'UNDO_RESIZE',
+      windowId: 1,
+    })) as {
+      windowWidth: number;
+      windowHeight: number;
+      zoom: number;
+      canUndo: boolean;
+    };
+
+    expect(env.spies.tabsSetZoom).toHaveBeenCalledWith(101, 1);
+    expect(env.zoomByTabId.get(101)).toBe(1);
+    expect(env.spies.sessionRemove).toHaveBeenCalledWith(['framesize_auto_zoom_tab_101']);
+    expect(env.sessionStore.framesize_auto_zoom_tab_101).toBeUndefined();
+    expect(env.spies.windowsUpdate).toHaveBeenCalledWith(1, {
+      width: 1296,
+      height: 808,
+      left: 100,
+      top: 100,
+    });
+    expect(env.spies.tabsSendMessage).toHaveBeenCalledWith(101, {
+      type: 'SHOW_TOOLTIP_HINT',
+      windowWidth: 1296,
+      windowHeight: 808,
+    });
+    expect(dims.windowWidth).toBe(1296);
+    expect(dims.windowHeight).toBe(808);
+    expect(dims.zoom).toBe(1);
+    expect(dims.canUndo).toBe(false);
+  });
+
+  it.each(['maximized', 'fullscreen'] as const)(
+    'UNDO_RESIZE restores %s window state directly without normal bounds update',
+    async (targetState) => {
+      const env = createMockChromeEnv({
+        window: { width: 1024, height: 768, left: 100, top: 100, state: 'normal' },
+      });
+      env.sessionStore.framesize_undo_win_1 = [
+        {
+          width: 1920,
+          height: 1040,
+          left: 0,
+          top: 0,
+          state: targetState,
+        },
+      ];
+      vi.resetModules();
+      const { handleMessage } = await import('../src/background/index');
+
+      const dims = (await handleMessage({
+        type: 'UNDO_RESIZE',
+        windowId: 1,
+      })) as { canUndo: boolean };
+
+      expect(env.spies.windowsUpdate).toHaveBeenCalledTimes(1);
+      expect(env.spies.windowsUpdate).toHaveBeenCalledWith(1, { state: targetState });
+      expect(env.windowsMap.get(1)?.state).toBe(targetState);
+      expect(env.spies.tabsSetZoom).not.toHaveBeenCalled();
+      const tooltipCalls = env.spies.tabsSendMessage.mock.calls.filter(
+        (c) => c[1]?.type === 'SHOW_TOOLTIP_HINT'
+      );
+      expect(tooltipCalls).toHaveLength(0);
+      expect(dims.canUndo).toBe(false);
+    }
+  );
+
+  it('UNDO_RESIZE is a no-op when the undo stack is empty', async () => {
+    const env = createMockChromeEnv({
+      window: { width: 1296, height: 808, left: 100, top: 100, state: 'normal' },
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const dims = (await handleMessage({
+      type: 'UNDO_RESIZE',
+      windowId: 1,
+    })) as { windowWidth: number; windowHeight: number; canUndo: boolean };
+
+    expect(env.spies.windowsUpdate).not.toHaveBeenCalled();
+    expect(env.spies.tabsSetZoom).not.toHaveBeenCalled();
+    expect(dims.windowWidth).toBe(1296);
+    expect(dims.windowHeight).toBe(808);
+    expect(dims.canUndo).toBe(false);
+  });
+
+  it('MAXIMIZE_WINDOW toggles between normal and maximized states and captures undo snapshots', async () => {
+    const env = createMockChromeEnv({
+      window: { width: 1296, height: 808, left: 100, top: 100, state: 'normal' },
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    // First toggle: normal -> maximized
+    const afterMaximize = (await handleMessage({
+      type: 'MAXIMIZE_WINDOW',
+      windowId: 1,
+    })) as { canUndo: boolean };
+
+    expect(env.spies.windowsUpdate).toHaveBeenCalledWith(1, { state: 'maximized' });
+    expect(env.windowsMap.get(1)?.state).toBe('maximized');
+    expect(afterMaximize.canUndo).toBe(true);
+    expect(env.sessionStore.framesize_undo_win_1).toEqual([
+      expect.objectContaining({
+        width: 1296,
+        height: 808,
+        left: 100,
+        top: 100,
+        state: 'normal',
+      }),
+    ]);
+
+    // Second toggle: maximized -> normal
+    const afterRestore = (await handleMessage({
+      type: 'MAXIMIZE_WINDOW',
+      windowId: 1,
+    })) as { canUndo: boolean };
+
+    expect(env.spies.windowsUpdate).toHaveBeenLastCalledWith(1, { state: 'normal' });
+    expect(env.windowsMap.get(1)?.state).toBe('normal');
+    expect(afterRestore.canUndo).toBe(true);
+    expect(env.sessionStore.framesize_undo_win_1).toHaveLength(2);
+    expect((env.sessionStore.framesize_undo_win_1 as Array<{ state: string }>)[1].state).toBe(
+      'maximized'
+    );
+  });
+
+  it('RESET_ZOOM resets active tab zoom to 1 and clears the saved auto-zoom origin', async () => {
+    const env = createMockChromeEnv({
+      zoom: 0.75,
+      autoZoomMap: { '101': 1 },
+    });
+    vi.resetModules();
+    const { handleMessage } = await import('../src/background/index');
+
+    const dims = (await handleMessage({
+      type: 'RESET_ZOOM',
+      windowId: 1,
+    })) as { zoom: number };
+
+    expect(env.spies.tabsSetZoom).toHaveBeenCalledWith(101, 1);
+    expect(env.zoomByTabId.get(101)).toBe(1);
+    expect(env.spies.sessionRemove).toHaveBeenCalledWith(['framesize_auto_zoom_tab_101']);
+    expect(env.sessionStore.framesize_auto_zoom_tab_101).toBeUndefined();
+    expect(dims.zoom).toBe(1);
   });
 });

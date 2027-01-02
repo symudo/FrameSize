@@ -287,14 +287,187 @@ export function normalizeShortcutFromEvent(ev: {
   return parts.join('+');
 }
 
+type CanonicalModifier = 'Ctrl' | 'Meta' | 'Alt' | 'Shift';
+
+const CANONICAL_MODIFIER_ORDER: readonly CanonicalModifier[] = ['Ctrl', 'Meta', 'Alt', 'Shift'];
+
+const MODIFIER_GLYPH_MAP: Record<string, CanonicalModifier> = {
+  '⌃': 'Ctrl',
+  '⌘': 'Meta',
+  '⌥': 'Alt',
+  '⇧': 'Shift',
+};
+
+const MODIFIER_ALIAS_MAP: Record<string, CanonicalModifier> = {
+  ctrl: 'Ctrl',
+  control: 'Ctrl',
+  macctrl: 'Ctrl',
+  '⌃': 'Ctrl',
+  meta: 'Meta',
+  cmd: 'Meta',
+  command: 'Meta',
+  super: 'Meta',
+  '⌘': 'Meta',
+  alt: 'Alt',
+  opt: 'Alt',
+  option: 'Alt',
+  '⌥': 'Alt',
+  shift: 'Shift',
+  '⇧': 'Shift',
+};
+
+const KEY_GLYPH_MAP: Record<string, string> = {
+  '␣': 'Space',
+  '↑': 'ArrowUp',
+  '↓': 'ArrowDown',
+  '←': 'ArrowLeft',
+  '→': 'ArrowRight',
+  '↩': 'Enter',
+  '⏎': 'Enter',
+  '↵': 'Enter',
+  '⇥': 'Tab',
+  '⌫': 'Backspace',
+  '⌦': 'Delete',
+  '⎋': 'Escape',
+  '↖': 'Home',
+  '↘': 'End',
+  '⇞': 'PageUp',
+  '⇟': 'PageDown',
+};
+
+const NAMED_KEY_MAP: Record<string, string> = {
+  space: 'Space',
+  spacebar: 'Space',
+  arrowup: 'ArrowUp',
+  up: 'ArrowUp',
+  arrowdown: 'ArrowDown',
+  down: 'ArrowDown',
+  arrowleft: 'ArrowLeft',
+  left: 'ArrowLeft',
+  arrowright: 'ArrowRight',
+  right: 'ArrowRight',
+  enter: 'Enter',
+  return: 'Enter',
+  tab: 'Tab',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  escape: 'Escape',
+  esc: 'Escape',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pgup: 'PageUp',
+  pagedown: 'PageDown',
+  pgdown: 'PageDown',
+  pgdn: 'PageDown',
+  insert: 'Insert',
+  ins: 'Insert',
+  comma: ',',
+  period: '.',
+  minus: '-',
+  equal: '=',
+  equals: '=',
+  plus: '+',
+  medianexttrack: 'MediaNextTrack',
+  mediaplaypause: 'MediaPlayPause',
+  mediaprevtrack: 'MediaPrevTrack',
+  mediastop: 'MediaStop',
+};
+
+function normalizeMainKeyToken(rawToken: string): string | undefined {
+  const token = rawToken.replace(/[\uFE0E\uFE0F]/g, '').trim();
+  if (!token) return undefined;
+
+  const lower = token.toLowerCase();
+  if (lower in MODIFIER_ALIAS_MAP || token in MODIFIER_GLYPH_MAP) {
+    return undefined;
+  }
+
+  if (token in KEY_GLYPH_MAP) {
+    return KEY_GLYPH_MAP[token];
+  }
+
+  if (/^F([1-9]|1[0-2])$/i.test(token)) {
+    return token.toUpperCase();
+  }
+
+  if (lower in NAMED_KEY_MAP) {
+    return NAMED_KEY_MAP[lower];
+  }
+
+  if (token.length === 1 && !/\s/.test(token)) {
+    return token.toUpperCase();
+  }
+
+  return undefined;
+}
+
 export function normalizeShortcutString(raw?: string): string | undefined {
-  if (!raw) return undefined;
-  const cleaned = raw
-    .split('+')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (cleaned.length < 2) return undefined;
-  return cleaned.join('+');
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+
+  let modifierTokens: string[] | null = null;
+  let mainKeyToken: string | null = null;
+
+  // Support macOS compact Unicode glyph strings (e.g. "⌥⇧R", "⌘⇧1", "⌥⇧␣", "⌘+").
+  if (trimmed[0] in MODIFIER_GLYPH_MAP) {
+    const glyphs: string[] = [];
+    let pos = 0;
+    while (pos < trimmed.length) {
+      const ch = trimmed[pos];
+      if (ch in MODIFIER_GLYPH_MAP) {
+        glyphs.push(ch);
+        pos += 1;
+      } else if (/\s/.test(ch)) {
+        pos += 1;
+      } else {
+        break;
+      }
+    }
+    const rest = trimmed.slice(pos).trim();
+    if (!rest) return undefined;
+    if (!rest.includes('+') || rest === '+') {
+      modifierTokens = glyphs;
+      mainKeyToken = rest;
+    }
+  }
+
+  // Otherwise parse "+"-delimited shortcut strings (including trailing "+" as main key, e.g. "Ctrl++").
+  if (modifierTokens === null || mainKeyToken === null) {
+    if (!trimmed.includes('+')) return undefined;
+    const parts = trimmed.split('+').map((s) => s.trim());
+    if (parts.length >= 3 && parts[parts.length - 1] === '' && parts[parts.length - 2] === '') {
+      parts.splice(parts.length - 2, 2, '+');
+    }
+    if (parts.length < 2 || parts.some((p) => !p)) {
+      return undefined;
+    }
+    modifierTokens = parts.slice(0, -1);
+    mainKeyToken = parts[parts.length - 1];
+  }
+
+  const modifiers = new Set<CanonicalModifier>();
+  for (const token of modifierTokens) {
+    const mapped = MODIFIER_ALIAS_MAP[token.toLowerCase()];
+    if (!mapped) return undefined;
+    modifiers.add(mapped);
+  }
+
+  const mainKey = normalizeMainKeyToken(mainKeyToken);
+  if (!mainKey) return undefined;
+
+  const orderedModifiers = CANONICAL_MODIFIER_ORDER.filter((m) => modifiers.has(m));
+  const isFnKey = /^F([1-9]|1[0-2])$/.test(mainKey);
+  if (
+    orderedModifiers.length === 0 ||
+    (orderedModifiers.length === 1 && orderedModifiers[0] === 'Shift' && !isFnKey)
+  ) {
+    return undefined;
+  }
+
+  return [...orderedModifiers, mainKey].join('+');
 }
 
 /**
