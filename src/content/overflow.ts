@@ -100,6 +100,39 @@ export function collectOverflowingElements(
   const docStyle = docEl ? getStyle(docEl) : null;
   const isRtl = docStyle?.direction === 'rtl';
 
+  const checkAndRecordOverflow = (
+    el: Element,
+    style: CSSStyleDeclaration,
+    currentShadowRoot: ShadowRoot | null,
+    isFixed: boolean,
+    isClippedByAncestor: boolean,
+    cachedRect?: DOMRect
+  ): void => {
+    if (
+      isClippedByAncestor ||
+      style.display === 'contents' ||
+      style.visibility === 'hidden' ||
+      style.visibility === 'collapse'
+    ) {
+      return;
+    }
+
+    const rect = cachedRect ?? el.getBoundingClientRect();
+    if (!(rect.width > 0 || rect.height > 0)) {
+      return;
+    }
+
+    const left = isFixed ? rect.left : rect.left + scrollLeft;
+    const right = isFixed ? rect.right : rect.right + scrollLeft;
+    const overflows = isRtl ? left < -1 : right > clientWidth + 1;
+    if (overflows) {
+      elements.add(el);
+      if (currentShadowRoot) {
+        shadowRoots.add(currentShadowRoot);
+      }
+    }
+  };
+
   const walk = (
     el: Element,
     currentShadowRoot: ShadowRoot | null,
@@ -115,14 +148,26 @@ export function collectOverflowingElements(
     const isSvgElement = el.namespaceURI === SVG_NS;
     if (isSvgElement && tag !== 'SVG') return;
 
-    const shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    const shadowChildren = shadow?.children;
-    const lightChildren = el.children;
-    const hasShadowChildren = Boolean(shadowChildren && shadowChildren.length > 0);
-    const hasLightChildren = Boolean(lightChildren && lightChildren.length > 0);
-    const isLeaf = tag === 'SVG' || (!hasShadowChildren && !hasLightChildren);
+    const isSvgRoot = tag === 'SVG';
+    let shadow: ShadowRoot | null | undefined;
+    let shadowChildren: HTMLCollection | undefined;
+    let lightChildren: HTMLCollection | undefined;
+    let isLeaf = isSvgRoot;
 
-    if (isLeaf) {
+    if (!isSvgRoot) {
+      shadow = (el as Element & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+      shadowChildren = shadow?.children;
+      lightChildren = el.children;
+      const hasShadowChildren = Boolean(shadowChildren && shadowChildren.length > 0);
+      const hasLightChildren = Boolean(lightChildren && lightChildren.length > 0);
+      isLeaf = !hasShadowChildren && !hasLightChildren;
+    }
+
+    // Only short-circuit leaves via rect when not inside a clipping flow container;
+    // when clippedFlow is true, checking style first preserves zero rect reads for
+    // clipped static/relative/sticky descendants (e.g. off-screen carousel/drawer items).
+    let cachedRect: DOMRect | undefined;
+    if (isLeaf && !clippedFlow) {
       const rect = el.getBoundingClientRect();
       if (!(rect.width > 0 || rect.height > 0)) {
         return;
@@ -134,33 +179,7 @@ export function collectOverflowingElements(
       if (!canOverflow) {
         return;
       }
-
-      const style = getStyle(el);
-      if (style.display === 'none' || isZeroOpacity(style.opacity)) {
-        return;
-      }
-
-      const isFixed = style.position === 'fixed';
-      const isAbsolute = style.position === 'absolute';
-      const isClippedByAncestor = isFixed
-        ? clippedFixed
-        : isAbsolute
-          ? clippedAbs
-          : clippedFlow;
-      const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
-
-      if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
-        const left = isFixed ? rect.left : rect.left + scrollLeft;
-        const right = isFixed ? rect.right : rect.right + scrollLeft;
-        const overflows = isRtl ? left < -1 : right > clientWidth + 1;
-        if (overflows) {
-          elements.add(el);
-          if (currentShadowRoot) {
-            shadowRoots.add(currentShadowRoot);
-          }
-        }
-      }
-      return;
+      cachedRect = rect;
     }
 
     const style = getStyle(el);
@@ -176,24 +195,14 @@ export function collectOverflowingElements(
         ? clippedAbs
         : clippedFlow;
 
+    checkAndRecordOverflow(el, style, currentShadowRoot, isFixed, isClippedByAncestor, cachedRect);
+
+    if (isLeaf) {
+      return;
+    }
+
     const overflowX = style.overflowX || style.overflow || 'visible';
     const clipsChildren = CLIPPING_OVERFLOW_VALUES.has(overflowX);
-    const isSelfHidden = style.visibility === 'hidden' || style.visibility === 'collapse';
-
-    if (!isClippedByAncestor && !isSelfHidden && style.display !== 'contents') {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) {
-        const left = isFixed ? rect.left : rect.left + scrollLeft;
-        const right = isFixed ? rect.right : rect.right + scrollLeft;
-        const overflows = isRtl ? left < -1 : right > clientWidth + 1;
-        if (overflows) {
-          elements.add(el);
-          if (currentShadowRoot) {
-            shadowRoots.add(currentShadowRoot);
-          }
-        }
-      }
-    }
 
     // If `el` escaped an ancestor clip (e.g. unclipped fixed/absolute), its subtree
     // is no longer subject to the escaped ancestor clip(s).
@@ -205,12 +214,12 @@ export function collectOverflowingElements(
     let nextClippedAbs = effectiveClippedAbs;
     let nextClippedFixed = effectiveClippedFixed;
 
-    if (nextClippedFlow && (!nextClippedAbs || !nextClippedFixed)) {
-      const fixedCB = createsFixedContainingBlock(style);
-      if (!nextClippedFixed && fixedCB) {
-        nextClippedFixed = true;
+    if (nextClippedFlow) {
+      if (!nextClippedAbs && isPositioned(style)) {
+        nextClippedAbs = true;
       }
-      if (!nextClippedAbs && (fixedCB || isPositioned(style))) {
+      if ((!nextClippedFixed || !nextClippedAbs) && createsFixedContainingBlock(style)) {
+        nextClippedFixed = true;
         nextClippedAbs = true;
       }
     }

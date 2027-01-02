@@ -1616,6 +1616,76 @@ describe('content overflow detection & highlighting', () => {
     expect(rtlResult.elements.has(rtlFixedOverflowing as unknown as Element)).toBe(true);
     expect(rtlResult.elements.has(rtlScrolledOverflowing as unknown as Element)).toBe(true);
   });
+
+  it('preserves zero getBoundingClientRect reads for clipped static leaves while still detecting escaping positioned leaves', () => {
+    let clippedLeafRectReads = 0;
+    const clippedCarouselItem = new FakeNode({
+      rect: { left: 1200, right: 1600, width: 400, height: 120 },
+      style: { position: 'static' },
+    });
+    clippedCarouselItem.onReadRect = () => {
+      clippedLeafRectReads += 1;
+    };
+
+    const escapingAbsLeaf = new FakeNode({
+      rect: { left: 900, right: 1300, width: 400, height: 40 },
+      style: { position: 'absolute' },
+    });
+
+    const staticCarousel = new FakeNode({
+      rect: { left: 0, right: 800, width: 800, height: 120 },
+      style: { overflowX: 'hidden', position: 'static' },
+      children: [clippedCarouselItem, escapingAbsLeaf],
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1300,
+      bodyChildren: [staticCarousel],
+    });
+
+    const result = collectOverflowingElements(env.doc, env.win);
+
+    expect(clippedLeafRectReads).toBe(0);
+    expect(result.elements.has(clippedCarouselItem as unknown as Element)).toBe(false);
+    expect(result.elements.has(escapingAbsLeaf as unknown as Element)).toBe(true);
+  });
+
+  it('does not read shadowRoot or children on SVG root elements', () => {
+    const svgRoot = new FakeNode({
+      tagName: 'svg',
+      namespaceURI: 'http://www.w3.org/2000/svg',
+      rect: { left: 0, right: 200, width: 200, height: 20 },
+    });
+
+    let shadowRootReads = 0;
+    let childrenReads = 0;
+    Object.defineProperty(svgRoot, 'shadowRoot', {
+      configurable: true,
+      get() {
+        shadowRootReads += 1;
+        return null;
+      },
+    });
+    Object.defineProperty(svgRoot, 'children', {
+      configurable: true,
+      get() {
+        childrenReads += 1;
+        return [];
+      },
+    });
+
+    const env = createFakeEnv({
+      clientWidth: 1000,
+      scrollWidth: 1200,
+      bodyChildren: [svgRoot],
+    });
+
+    collectOverflowingElements(env.doc, env.win);
+
+    expect(shadowRootReads).toBe(0);
+    expect(childrenReads).toBe(0);
+  });
 });
 
 interface FakeElement {
