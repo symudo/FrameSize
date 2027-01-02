@@ -147,6 +147,15 @@ describe('a11y inline form errors and import mode legend', () => {
     expect(errorEl.classList.contains('hidden')).toBe(false);
     expect(wInput.getAttribute('aria-invalid')).toBe('true');
     expect(hInput.getAttribute('aria-invalid')).toBe('true');
+
+    // Shift+ArrowUp adjusts value and dispatches input event, clearing inline error
+    wInput.value = '195';
+    await wInput.dispatchEvent('keydown', { key: 'ArrowUp', shiftKey: true });
+    expect(wInput.value).toBe('205');
+    expect(errorEl.classList.contains('hidden')).toBe(true);
+    expect(errorEl.textContent).toBe('');
+    expect(wInput.getAttribute('aria-invalid')).toBeNull();
+    expect(wInput.getAttribute('aria-describedby')).toBeNull();
   });
 
   it('options #preset-form displays persistent inline error, clears on edit/close, and localizes import mode legend', async () => {

@@ -1339,6 +1339,7 @@ label.setting-title {
     width: max-content;
     border-radius: 14px;
     text-align: center;
+    overflow-wrap: break-word;
   }
 }
 

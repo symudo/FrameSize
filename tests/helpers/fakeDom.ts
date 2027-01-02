@@ -24,7 +24,7 @@ export type FakeElement = {
     contains: (c: string) => boolean;
   };
   addEventListener: ReturnType<typeof vi.fn>;
-  dispatchEvent: (type: string, ev?: Record<string, unknown>) => Promise<void>;
+  dispatchEvent: (typeOrEvent: string | Event, ev?: Record<string, unknown>) => Promise<void>;
   appendChild: ReturnType<typeof vi.fn>;
   append: ReturnType<typeof vi.fn>;
   replaceChildren: ReturnType<typeof vi.fn>;
@@ -112,7 +112,8 @@ export function createFakeElement(tag = 'div', id = ''): FakeElement {
       list.push(fn);
       listeners.set(type, list);
     }),
-    dispatchEvent: async (type: string, ev?: Record<string, unknown>) => {
+    dispatchEvent: async (typeOrEvent: string | Event, ev?: Record<string, unknown>) => {
+      const type = typeof typeOrEvent === 'string' ? typeOrEvent : typeOrEvent.type;
       const eventObj = {
         preventDefault: vi.fn(),
         stopPropagation: vi.fn(),

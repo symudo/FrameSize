@@ -1,5 +1,5 @@
 import { DEFAULT_PRESETS } from '../shared/defaults';
-import { $, createToastController } from '../shared/dom';
+import { $, createDimensionFormErrorController, createToastController } from '../shared/dom';
 import { ext, getShortcutsPageUrl, isFirefox } from '../shared/ext';
 import { MIN_WINDOW_SIZE, normalizeShortcutFromEvent } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
@@ -1022,63 +1022,19 @@ function renderModalShortcutStatus(restoreFocusTo: 'save' | 'shortcut' = 'shortc
   }
 }
 
-function clearPresetFormError(): void {
-  const errorEl = document.getElementById('preset-form-error');
-  if (errorEl) {
-    errorEl.textContent = '';
-    errorEl.classList.add('hidden');
-  }
-  const widthInput = document.getElementById('f-width');
-  const heightInput = document.getElementById('f-height');
-  widthInput?.removeAttribute?.('aria-invalid');
-  widthInput?.removeAttribute?.('aria-describedby');
-  heightInput?.removeAttribute?.('aria-invalid');
-  heightInput?.removeAttribute?.('aria-describedby');
-}
-
-function showPresetFormError(message: string): void {
-  const errorEl = document.getElementById('preset-form-error');
-  if (errorEl) {
-    errorEl.textContent = message;
-    errorEl.classList.remove('hidden');
-  }
-  const widthInput = $<HTMLInputElement>('f-width');
-  const heightInput = $<HTMLInputElement>('f-height');
-  const wTrimmed = widthInput.value.trim();
-  const hTrimmed = heightInput.value.trim();
-  const wNum = wTrimmed ? Number(wTrimmed) : null;
-  const hNum = hTrimmed ? Number(hTrimmed) : null;
-  const bothEmpty = wNum === null && hNum === null;
-  const wInvalid = bothEmpty || (wNum !== null && (!Number.isFinite(wNum) || wNum < MIN_WINDOW_SIZE));
-  const hInvalid = bothEmpty || (hNum !== null && (!Number.isFinite(hNum) || hNum < MIN_WINDOW_SIZE));
-
-  if (wInvalid) {
-    widthInput.setAttribute('aria-invalid', 'true');
-    widthInput.setAttribute('aria-describedby', 'preset-form-error');
-  } else {
-    widthInput.removeAttribute?.('aria-invalid');
-    widthInput.removeAttribute?.('aria-describedby');
-  }
-  if (hInvalid) {
-    heightInput.setAttribute('aria-invalid', 'true');
-    heightInput.setAttribute('aria-describedby', 'preset-form-error');
-  } else {
-    heightInput.removeAttribute?.('aria-invalid');
-    heightInput.removeAttribute?.('aria-describedby');
-  }
-
-  const firstInvalid = wInvalid ? widthInput : heightInput;
-  if (typeof firstInvalid.focus === 'function') {
-    firstInvalid.focus();
-  }
-}
+const presetFormError = createDimensionFormErrorController({
+  errorId: 'preset-form-error',
+  widthInputId: 'f-width',
+  heightInputId: 'f-height',
+  minSize: MIN_WINDOW_SIZE,
+});
 
 function openPresetModal(preset?: Preset): void {
   lastModalTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   lastModalPresetId = preset ? preset.id : null;
   editingPresetId = preset ? preset.id : null;
   pendingReassignShortcutKey = null;
-  clearPresetFormError();
+  presetFormError.clear();
   $<HTMLHeadingElement>('modal-title').textContent = preset ? t('editPreset') : t('addPreset');
 
   $<HTMLInputElement>('f-title').value = preset?.title ?? '';
@@ -1107,7 +1063,7 @@ function openPresetModal(preset?: Preset): void {
 }
 
 function closePresetModal(): void {
-  clearPresetFormError();
+  presetFormError.clear();
   $<HTMLDivElement>('preset-modal').classList.add('hidden');
   const layout = document.querySelector<HTMLElement>('.layout');
   if (layout) layout.inert = false;
@@ -1237,8 +1193,8 @@ function bindEvents(): void {
     }
   });
 
-  $<HTMLInputElement>('f-width').addEventListener('input', clearPresetFormError);
-  $<HTMLInputElement>('f-height').addEventListener('input', clearPresetFormError);
+  $<HTMLInputElement>('f-width').addEventListener('input', presetFormError.clear);
+  $<HTMLInputElement>('f-height').addEventListener('input', presetFormError.clear);
 
   $<HTMLFormElement>('preset-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1248,10 +1204,10 @@ function bindEvents(): void {
       $<HTMLInputElement>('f-height').value
     );
     if (!parsed) {
-      showPresetFormError(t('invalidSize'));
+      presetFormError.show(t('invalidSize'));
       return;
     }
-    clearPresetFormError();
+    presetFormError.clear();
     const { width, height } = parsed;
 
     const alignment = $<HTMLSelectElement>('f-alignment').value as WindowAlignment;

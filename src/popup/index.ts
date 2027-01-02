@@ -1,4 +1,9 @@
-import { $, createToastController, getWindowScreenWorkArea } from '../shared/dom';
+import {
+  $,
+  createDimensionFormErrorController,
+  createToastController,
+  getWindowScreenWorkArea,
+} from '../shared/dom';
 import { ext } from '../shared/ext';
 import { getBreakpointBadge, MIN_WINDOW_SIZE } from '../shared/geometry';
 import { applyDocumentLanguage, createTranslator, type I18nKey } from '../shared/i18n';
@@ -631,6 +636,9 @@ function bindStepKeys(input: HTMLInputElement): void {
     const delta = ev.key === 'ArrowUp' ? 10 : -10;
     const next = Math.max(MIN_WINDOW_SIZE, Math.min(9999, Math.round(cur + delta)));
     input.value = String(next);
+    if (typeof Event === 'function' && typeof input.dispatchEvent === 'function') {
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
   });
 }
 
@@ -745,57 +753,17 @@ function bindEvents(): void {
 
   const wInput = $<HTMLInputElement>('input-width');
   const hInput = $<HTMLInputElement>('input-height');
-  const customFormError = document.getElementById('custom-form-error');
+  const customFormError = createDimensionFormErrorController({
+    errorId: 'custom-form-error',
+    widthInputId: 'input-width',
+    heightInputId: 'input-height',
+    minSize: MIN_WINDOW_SIZE,
+  });
   bindStepKeys(wInput);
   bindStepKeys(hInput);
 
-  const clearCustomFormError = (): void => {
-    if (customFormError) {
-      customFormError.textContent = '';
-      customFormError.classList.add('hidden');
-    }
-    wInput.removeAttribute?.('aria-invalid');
-    wInput.removeAttribute?.('aria-describedby');
-    hInput.removeAttribute?.('aria-invalid');
-    hInput.removeAttribute?.('aria-describedby');
-  };
-
-  const showCustomFormError = (message: string): void => {
-    if (customFormError) {
-      customFormError.textContent = message;
-      customFormError.classList.remove('hidden');
-    }
-    const wTrimmed = wInput.value.trim();
-    const hTrimmed = hInput.value.trim();
-    const wNum = wTrimmed ? Number(wTrimmed) : null;
-    const hNum = hTrimmed ? Number(hTrimmed) : null;
-    const bothEmpty = wNum === null && hNum === null;
-    const wInvalid = bothEmpty || (wNum !== null && (!Number.isFinite(wNum) || wNum < MIN_WINDOW_SIZE));
-    const hInvalid = bothEmpty || (hNum !== null && (!Number.isFinite(hNum) || hNum < MIN_WINDOW_SIZE));
-
-    if (wInvalid) {
-      wInput.setAttribute('aria-invalid', 'true');
-      wInput.setAttribute('aria-describedby', 'custom-form-error');
-    } else {
-      wInput.removeAttribute?.('aria-invalid');
-      wInput.removeAttribute?.('aria-describedby');
-    }
-    if (hInvalid) {
-      hInput.setAttribute('aria-invalid', 'true');
-      hInput.setAttribute('aria-describedby', 'custom-form-error');
-    } else {
-      hInput.removeAttribute?.('aria-invalid');
-      hInput.removeAttribute?.('aria-describedby');
-    }
-
-    const firstInvalid = wInvalid ? wInput : hInput;
-    if (typeof firstInvalid.focus === 'function') {
-      firstInvalid.focus();
-    }
-  };
-
-  wInput.addEventListener('input', clearCustomFormError);
-  hInput.addEventListener('input', clearCustomFormError);
+  wInput.addEventListener('input', customFormError.clear);
+  hInput.addEventListener('input', customFormError.clear);
 
   // 键盘流：未聚焦输入框时可用 ↑ / ↓ 在预设按钮间移动真实 DOM 焦点，Enter / Space 由原生 button 触发
   document.addEventListener('keydown', (ev: KeyboardEvent) => {
@@ -833,10 +801,10 @@ function bindEvents(): void {
     ev.preventDefault();
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showCustomFormError(t('invalidSize'));
+      customFormError.show(t('invalidSize'));
       return;
     }
-    clearCustomFormError();
+    customFormError.clear();
     try {
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
@@ -863,10 +831,10 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btn-save-custom').addEventListener('click', async () => {
     const parsed = parseDimensionInputs(wInput.value, hInput.value);
     if (!parsed) {
-      showCustomFormError(t('invalidSize'));
+      customFormError.show(t('invalidSize'));
       return;
     }
-    clearCustomFormError();
+    customFormError.clear();
     await saveNewPreset(parsed.width, parsed.height, customTarget);
   });
 }
