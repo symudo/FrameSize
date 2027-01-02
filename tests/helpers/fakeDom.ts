@@ -24,7 +24,7 @@ export type FakeElement = {
     contains: (c: string) => boolean;
   };
   addEventListener: ReturnType<typeof vi.fn>;
-  dispatchEvent: (type: string, ev?: Record<string, unknown>) => Promise<void>;
+  dispatchEvent: (typeOrEvent: string | Event, ev?: Record<string, unknown>) => Promise<void>;
   appendChild: ReturnType<typeof vi.fn>;
   append: ReturnType<typeof vi.fn>;
   replaceChildren: ReturnType<typeof vi.fn>;
@@ -32,6 +32,7 @@ export type FakeElement = {
   querySelectorAll: ReturnType<typeof vi.fn>;
   setAttribute: ReturnType<typeof vi.fn>;
   getAttribute: ReturnType<typeof vi.fn>;
+  removeAttribute: ReturnType<typeof vi.fn>;
   contains: ReturnType<typeof vi.fn>;
   scrollIntoView: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
@@ -111,7 +112,8 @@ export function createFakeElement(tag = 'div', id = ''): FakeElement {
       list.push(fn);
       listeners.set(type, list);
     }),
-    dispatchEvent: async (type: string, ev?: Record<string, unknown>) => {
+    dispatchEvent: async (typeOrEvent: string | Event, ev?: Record<string, unknown>) => {
+      const type = typeof typeOrEvent === 'string' ? typeOrEvent : typeOrEvent.type;
       const eventObj = {
         preventDefault: vi.fn(),
         stopPropagation: vi.fn(),
@@ -140,6 +142,9 @@ export function createFakeElement(tag = 'div', id = ''): FakeElement {
       attrs.set(k, v);
     }),
     getAttribute: vi.fn((k: string) => attrs.get(k) ?? null),
+    removeAttribute: vi.fn((k: string) => {
+      attrs.delete(k);
+    }),
     contains: vi.fn(() => false),
     scrollIntoView: vi.fn(),
     focus: vi.fn(),
