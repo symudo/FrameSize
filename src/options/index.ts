@@ -34,6 +34,7 @@ import {
 } from '../shared/presets';
 import {
   buildExportBundle,
+  disableCloudSync,
   enableCloudSyncLatest,
   loadAppData,
   mutatePresets,
@@ -1280,7 +1281,26 @@ function bindEvents(): void {
   $<HTMLInputElement>('opt-sync-enabled').addEventListener('change', async (ev) => {
     const wantSync = (ev.target as HTMLInputElement).checked;
     if (!wantSync) {
-      await persistSettings((current) => ({ ...current, syncEnabled: false }));
+      try {
+        const res = await runTrackedWrite(async () => {
+          const out = await disableCloudSync();
+          const languageChanged = settings.language !== out.settings.language;
+          presets = out.presets;
+          settings = out.settings;
+          return { ...out, languageChanged };
+        });
+        if (res.languageChanged) {
+          t = createTranslator(settings.language);
+          renderI18n();
+        }
+        syncSettingsControls();
+        renderPresetTable();
+        showToast(t('settingsSaved'));
+      } catch (err) {
+        console.error('[FrameSize]', err);
+        await resyncAfterWriteFailure();
+        showToast(t('saveFailedNotice'));
+      }
       return;
     }
 

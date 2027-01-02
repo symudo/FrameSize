@@ -215,33 +215,56 @@ export async function loadAppData(): Promise<{ presets: Preset[]; settings: Sett
   return { presets, settings };
 }
 
-async function disableSyncLocal(existingSettings?: Settings): Promise<void> {
-  let baseSettings = existingSettings;
-  if (!baseSettings) {
-    const localData = await ext.storage.local.get(KEY_SETTINGS);
-    let rawSettings: unknown = localData[KEY_SETTINGS];
-    if (!rawSettings && ext.storage.sync) {
-      try {
-        const syncData = await ext.storage.sync.get(KEY_SETTINGS);
-        rawSettings = syncData[KEY_SETTINGS];
-      } catch {
-        // ignore
-      }
+async function disableSyncLocal(overrides?: {
+  presets?: Preset[];
+  settings?: Settings;
+}): Promise<{ presets: Preset[]; settings: Settings }> {
+  const keysToRead: string[] = [];
+  if (!overrides?.presets) keysToRead.push(KEY_PRESETS);
+  if (!overrides?.settings) keysToRead.push(KEY_SETTINGS);
+
+  let resolvedPresets = overrides?.presets;
+  let resolvedSettings = overrides?.settings;
+
+  if (keysToRead.length > 0) {
+    const { useSync, localData, syncData } = await readStorageKeys(keysToRead);
+    if (!resolvedPresets) {
+      const rawPresets =
+        useSync && syncData && Array.isArray(syncData[KEY_PRESETS])
+          ? syncData[KEY_PRESETS]
+          : localData[KEY_PRESETS];
+      resolvedPresets = sanitizePresets(rawPresets);
     }
-    baseSettings = sanitizeSettings(rawSettings);
+    if (!resolvedSettings) {
+      const rawSettings =
+        useSync && syncData && syncData[KEY_SETTINGS]
+          ? syncData[KEY_SETTINGS]
+          : localData[KEY_SETTINGS];
+      resolvedSettings = sanitizeSettings(rawSettings);
+    }
   }
+
+  const nextPresets = resolvedPresets!;
+  const nextSettings: Settings = {
+    ...resolvedSettings!,
+    syncEnabled: false,
+  };
+
   await ext.storage.local.set({
     [KEY_SYNC_PREF]: false,
-    [KEY_SETTINGS]: {
-      ...baseSettings,
-      syncEnabled: false,
-    },
+    [KEY_SETTINGS]: nextSettings,
+    [KEY_PRESETS]: nextPresets,
   });
+
+  return { presets: nextPresets, settings: nextSettings };
 }
 
-async function safeDisableSyncLocal(existingSettings?: Settings): Promise<void> {
+async function safeDisableSyncLocal(overrides?: {
+  presets?: Preset[];
+  settings?: Settings;
+}): Promise<void> {
   try {
-    await disableSyncLocal(existingSettings);
+    await disableSyncLocal(overrides);
   } catch {
     // Sync fallback is best-effort once local data write has already succeeded or failed independently.
   }
@@ -272,7 +295,42 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
       await ext.storage.sync.set({ [KEY_PRESETS]: presets });
       return { usedFallback: false };
     } catch {
-      await safeDisableSyncLocal();
+      await safeDisableSyncLocal({ presets });
+      return { usedFallback: true };
+    }
+  }
+  return { usedFallback: false };
+}
+
+async function saveSettingsInternal(
+  settings: Settings,
+  knownSyncEnabled?: boolean
+): Promise<{ usedFallback: boolean }> {
+  if (!settings.syncEnabled) {
+    const wasSyncEnabled =
+      knownSyncEnabled !== undefined ? knownSyncEnabled : await isSyncEnabledLocal();
+    if (wasSyncEnabled) {
+      await disableSyncLocal({ settings });
+      return { usedFallback: false };
+    }
+    await ext.storage.local.set({
+      [KEY_SYNC_PREF]: false,
+      [KEY_SETTINGS]: settings,
+    });
+    return { usedFallback: false };
+  }
+
+  await ext.storage.local.set({
+    [KEY_SYNC_PREF]: true,
+    [KEY_SETTINGS]: settings,
+  });
+
+  if (ext.storage.sync) {
+    try {
+      await ext.storage.sync.set({ [KEY_SETTINGS]: settings });
+      return { usedFallback: false };
+    } catch {
+      await safeDisableSyncLocal({ settings });
       return { usedFallback: true };
     }
   }
@@ -280,21 +338,7 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
 }
 
 export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
-  await ext.storage.local.set({
-    [KEY_SYNC_PREF]: settings.syncEnabled,
-    [KEY_SETTINGS]: settings,
-  });
-
-  if (settings.syncEnabled && ext.storage.sync) {
-    try {
-      await ext.storage.sync.set({ [KEY_SETTINGS]: settings });
-      return { usedFallback: false };
-    } catch {
-      await safeDisableSyncLocal(settings);
-      return { usedFallback: true };
-    }
-  }
-  return { usedFallback: false };
+  return saveSettingsInternal(settings);
 }
 
 /**
@@ -323,7 +367,17 @@ export async function enableCloudSync(
       [KEY_SETTINGS]: nextSettings,
     });
   } catch {
-    await safeDisableSyncLocal(settings);
+    try {
+      await ext.storage.local.set({
+        [KEY_SYNC_PREF]: false,
+        [KEY_SETTINGS]: {
+          ...settings,
+          syncEnabled: false,
+        },
+      });
+    } catch {
+      // Sync fallback is best-effort once sync write has failed.
+    }
     return { usedFallback: true };
   }
 
@@ -352,7 +406,7 @@ export async function mutateSettings(
   return enqueueStorageMutation(async () => {
     const currentSettings = await loadSettings();
     const nextSettings = updater(currentSettings);
-    const { usedFallback } = await saveSettings(nextSettings);
+    const { usedFallback } = await saveSettingsInternal(nextSettings, currentSettings.syncEnabled);
     return {
       settings: usedFallback ? { ...nextSettings, syncEnabled: false } : nextSettings,
       usedFallback,
@@ -408,6 +462,13 @@ export async function replaceAppData(
   });
 }
 
+export async function disableCloudSync(): Promise<{
+  presets: Preset[];
+  settings: Settings;
+}> {
+  return enqueueStorageMutation(() => disableSyncLocal());
+}
+
 export async function enableCloudSyncLatest(): Promise<{
   presets: Preset[];
   settings: Settings;
@@ -431,7 +492,7 @@ export async function initializeStorageDefaults(): Promise<void> {
     await savePresets(presets);
   }
   if (!localCheck[KEY_SETTINGS]) {
-    await saveSettings(settings);
+    await saveSettingsInternal(settings, settings.syncEnabled);
   }
 }
 
