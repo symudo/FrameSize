@@ -764,6 +764,7 @@ describe('popup startup parallelization', () => {
     const toggledDims: CurrentDimensions = {
       ...initialDims,
       overflowHighlightActive: true,
+      overflowMatchCount: 2,
     };
 
     const sendMessage = vi.fn().mockImplementation(async (msg: { type: string }) => {
@@ -856,6 +857,137 @@ describe('popup startup parallelization', () => {
     expect(pill.classList.contains('active')).toBe(true);
     expect(pill.setAttribute).toHaveBeenCalledWith('aria-pressed', 'true');
   });
+
+  it.each(['en', 'zh'] as const)(
+    'displays singular/plural match counts, zero-match, legacy fallback, and no-overflow toasts (%s)',
+    async (language) => {
+      const t = createTranslator(language);
+      const baseDims: CurrentDimensions = {
+        ...DEFAULT_DIMS,
+        horizontalOverflowPx: 42,
+        overflowHighlightActive: false,
+        overflowMatchCount: 0,
+      };
+      const toggleResponses: CurrentDimensions[] = [
+        // 1. Zero highlightable elements (inactive)
+        { ...baseDims, overflowHighlightActive: false, overflowMatchCount: 0 },
+        // 2. Defensive guard: active=true with count=0 stays inactive
+        { ...baseDims, overflowHighlightActive: true, overflowMatchCount: 0 },
+        // 3. Singular match (1 element)
+        { ...baseDims, overflowHighlightActive: true, overflowMatchCount: 1 },
+        // 4. Toggle off
+        { ...baseDims, overflowHighlightActive: false, overflowMatchCount: 0 },
+        // 5. Plural matches (3 elements)
+        { ...baseDims, overflowHighlightActive: true, overflowMatchCount: 3 },
+        // 6. Toggle off
+        { ...baseDims, overflowHighlightActive: false, overflowMatchCount: 0 },
+        // 7. Legacy content script (active=true, overflowMatchCount omitted)
+        {
+          ...DEFAULT_DIMS,
+          horizontalOverflowPx: 42,
+          overflowHighlightActive: true,
+        },
+        // 8. Toggle off from legacy active state
+        {
+          ...DEFAULT_DIMS,
+          horizontalOverflowPx: 42,
+          overflowHighlightActive: false,
+        },
+        // 9. Overflow dropped to 0 while popup was open (was inactive)
+        {
+          ...baseDims,
+          horizontalOverflowPx: 0,
+          overflowHighlightActive: false,
+          overflowMatchCount: 0,
+        },
+      ];
+
+      let toggleIdx = 0;
+      const env = createPopupEnv({
+        settings: { ...DEFAULT_SETTINGS, language, syncEnabled: false },
+      });
+      env.spies.sendMessage.mockImplementation(async (msg: { type: string }) => {
+        if (msg.type === 'TOGGLE_OVERFLOW_HIGHLIGHT') {
+          return { ok: true, data: toggleResponses[toggleIdx++] };
+        }
+        return { ok: true, data: baseDims };
+      });
+
+      vi.resetModules();
+      const { init } = await import('../src/popup/index');
+      env.wireDocument();
+      await init();
+
+      const pill = env.getEl('overflow-pill');
+      const toast = env.getEl('toast');
+
+      const clickPill = async () => {
+        pill.click();
+        await vi.waitFor(() => {
+          expect(env.spies.sendMessage).toHaveBeenCalledTimes(1 + toggleIdx);
+        });
+        await Promise.resolve();
+      };
+
+      // 1 & 2: zero matches -> stays inactive, shows concise empty toast
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(false);
+      expect(pill.getAttribute('aria-pressed')).toBe('false');
+      expect(toast.textContent).toBe(t('overflowHighlightEmptyToast'));
+
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(false);
+      expect(pill.getAttribute('aria-pressed')).toBe('false');
+      expect(toast.textContent).toBe(t('overflowHighlightEmptyToast'));
+
+      // 3: singular (1)
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(true);
+      expect(pill.getAttribute('aria-pressed')).toBe('true');
+      expect(pill.title).toBe(t('overflowHighlightActiveTitleOne').replace('{count}', '1'));
+      expect(pill.getAttribute('aria-label')).toContain('+42px');
+      expect(toast.textContent).toBe(t('overflowHighlightOnToastOne').replace('{count}', '1'));
+      if (language === 'en') {
+        expect(toast.textContent).toBe('Highlighted 1 overflowing element');
+        expect(pill.title).not.toContain('element(s)');
+      }
+
+      // 4: off
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(false);
+      expect(toast.textContent).toBe(t('overflowHighlightOffToast'));
+
+      // 5: plural (3)
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(true);
+      expect(pill.title).toBe(t('overflowHighlightActiveTitle').replace('{count}', '3'));
+      expect(toast.textContent).toBe(t('overflowHighlightOnToast').replace('{count}', '3'));
+      if (language === 'en') {
+        expect(toast.textContent).toBe('Highlighted 3 overflowing elements');
+      }
+
+      // 6: off
+      await clickPill();
+      expect(toast.textContent).toBe(t('overflowHighlightOffToast'));
+
+      // 7: legacy content script without overflowMatchCount
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(true);
+      expect(pill.getAttribute('aria-pressed')).toBe('true');
+      expect(pill.title).toBe(t('overflowHighlightActiveTitleGeneric'));
+      expect(toast.textContent).toBe(t('overflowHighlightOnToastGeneric'));
+
+      // 8: off from legacy active state
+      await clickPill();
+      expect(pill.classList.contains('active')).toBe(false);
+      expect(toast.textContent).toBe(t('overflowHighlightOffToast'));
+
+      // 9: overflow dropped to 0 before click while inactive -> shows no-overflow toast, not cleared toast
+      await clickPill();
+      expect(pill.classList.contains('hidden')).toBe(true);
+      expect(toast.textContent).toBe(t('overflowNoneToast'));
+    }
+  );
 
   it.each(['restricted', 'needs-reload'] as const)(
     'hides overflow pill on %s pages',

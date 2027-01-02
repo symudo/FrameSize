@@ -306,6 +306,50 @@ async function loadCurrentDimensions(): Promise<void> {
   }
 }
 
+function resolveOverflowState(dims: CurrentDimensions | null): {
+  pageStatus: 'ready' | 'needs-reload' | 'restricted';
+  overflowPx: number;
+  hasOverflow: boolean;
+  matchCount: number | null;
+  isHighlightActive: boolean;
+} {
+  const pageStatus =
+    dims?.pageStatus ?? (dims?.isRestrictedPage ? 'restricted' : 'ready');
+  const rawOverflowPx = dims?.horizontalOverflowPx;
+  const overflowPx =
+    typeof rawOverflowPx === 'number' && Number.isFinite(rawOverflowPx)
+      ? Math.max(0, Math.round(rawOverflowPx))
+      : 0;
+  const hasOverflow = pageStatus === 'ready' && overflowPx > 0;
+  const rawMatchCount = dims?.overflowMatchCount;
+  const matchCount =
+    typeof rawMatchCount === 'number' && Number.isFinite(rawMatchCount)
+      ? Math.max(0, Math.round(rawMatchCount))
+      : null;
+  const isHighlightActive =
+    hasOverflow &&
+    Boolean(dims?.overflowHighlightActive) &&
+    (matchCount === null || matchCount > 0);
+  return { pageStatus, overflowPx, hasOverflow, matchCount, isHighlightActive };
+}
+
+function formatOverflowActiveTitle(matchCount: number | null): string {
+  if (matchCount === null) {
+    return t('overflowHighlightActiveTitleGeneric');
+  }
+  const key =
+    matchCount === 1 ? 'overflowHighlightActiveTitleOne' : 'overflowHighlightActiveTitle';
+  return t(key).replace('{count}', String(matchCount));
+}
+
+function formatOverflowActiveToast(matchCount: number | null): string {
+  if (matchCount === null) {
+    return t('overflowHighlightOnToastGeneric');
+  }
+  const key = matchCount === 1 ? 'overflowHighlightOnToastOne' : 'overflowHighlightOnToast';
+  return t(key).replace('{count}', String(matchCount));
+}
+
 function updateMetricsUI(dims: CurrentDimensions): void {
   currentDims = dims;
   const vpEl = $<HTMLSpanElement>('val-viewport');
@@ -335,9 +379,12 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   zoomPill.classList.toggle('hidden', zoomPct === 100 || pageStatus === 'restricted');
 
   const overflowPill = $<HTMLButtonElement>('overflow-pill');
-  const overflowPx = dims.horizontalOverflowPx ?? 0;
-  const hasOverflow = pageStatus === 'ready' && overflowPx > 0;
-  const isHighlightActive = hasOverflow && Boolean(dims.overflowHighlightActive);
+  const {
+    overflowPx,
+    hasOverflow,
+    matchCount: overflowMatchCount,
+    isHighlightActive,
+  } = resolveOverflowState(dims);
   if (hasOverflow) {
     const textEl = document.createElement('span');
     textEl.textContent = `+${overflowPx}px`;
@@ -349,7 +396,7 @@ function updateMetricsUI(dims: CurrentDimensions): void {
   overflowPill.classList.toggle('active', isHighlightActive);
   overflowPill.setAttribute('aria-pressed', String(isHighlightActive));
   const overflowLabel = isHighlightActive
-    ? t('overflowHighlightActiveTitle')
+    ? formatOverflowActiveTitle(overflowMatchCount)
     : t('overflowDetectedTitle');
   overflowPill.title = hasOverflow ? overflowLabel : '';
   overflowPill.setAttribute('aria-label', hasOverflow ? `${overflowLabel} (+${overflowPx}px)` : '');
@@ -760,6 +807,7 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('overflow-pill').addEventListener('click', async () => {
     try {
+      const wasHighlightActive = resolveOverflowState(currentDims).isHighlightActive;
       const windowId = await getPopupWindowId();
       const dims = await sendBg<CurrentDimensions>({
         type: 'TOGGLE_OVERFLOW_HIGHLIGHT',
@@ -767,11 +815,16 @@ function bindEvents(): void {
         windowId,
       });
       updateMetricsUI(dims);
-      showToast(
-        dims.overflowHighlightActive
-          ? t('overflowHighlightOnToast')
-          : t('overflowHighlightOffToast')
-      );
+      const next = resolveOverflowState(dims);
+      if (next.isHighlightActive) {
+        showToast(formatOverflowActiveToast(next.matchCount));
+      } else if (wasHighlightActive) {
+        showToast(t('overflowHighlightOffToast'));
+      } else if (next.hasOverflow) {
+        showToast(t('overflowHighlightEmptyToast'));
+      } else if (next.pageStatus === 'ready') {
+        showToast(t('overflowNoneToast'));
+      }
     } catch (err) {
       showErrorToast(err);
     }

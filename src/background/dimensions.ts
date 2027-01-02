@@ -17,6 +17,24 @@ import {
   mergeWorkArea,
 } from './workArea';
 
+export function sanitizeOverflowPx(metrics: ViewportMetrics | null): number {
+  const raw = metrics?.horizontalOverflowPx;
+  return typeof raw === 'number' && Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+}
+
+export function sanitizeOverflowMatchCount(metrics: ViewportMetrics | null): number | undefined {
+  if (!metrics || !metrics.overflowHighlightActive) {
+    return 0;
+  }
+  if (metrics.overflowMatchCount === undefined) {
+    return undefined;
+  }
+  return typeof metrics.overflowMatchCount === 'number' &&
+    Number.isFinite(metrics.overflowMatchCount)
+    ? Math.max(0, Math.round(metrics.overflowMatchCount))
+    : 0;
+}
+
 export async function finalizeCurrentDimensions(params: {
   win: chrome.windows.Window;
   tab: chrome.tabs.Tab | null;
@@ -51,6 +69,7 @@ export async function finalizeCurrentDimensions(params: {
 
   const canUndo = sessionState.undoStack.length > 0;
   const pageStatus = resolvePageStatus(tab?.url, metrics !== null);
+  const overflowMatchCount = sanitizeOverflowMatchCount(metrics);
 
   return {
     windowId: win.id ?? -1,
@@ -64,8 +83,9 @@ export async function finalizeCurrentDimensions(params: {
     canUndo,
     pageStatus,
     isRestrictedPage: pageStatus === 'restricted',
-    horizontalOverflowPx: metrics ? (metrics.horizontalOverflowPx ?? 0) : 0,
+    horizontalOverflowPx: sanitizeOverflowPx(metrics),
     overflowHighlightActive: metrics ? Boolean(metrics.overflowHighlightActive) : false,
+    ...(overflowMatchCount !== undefined ? { overflowMatchCount } : {}),
   };
 }
 

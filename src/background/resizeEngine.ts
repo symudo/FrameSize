@@ -17,7 +17,11 @@ import type {
   Settings,
   ViewportMetrics,
 } from '../shared/types';
-import { getCurrentDimensions } from './dimensions';
+import {
+  getCurrentDimensions,
+  sanitizeOverflowMatchCount,
+  sanitizeOverflowPx,
+} from './dimensions';
 import { BackgroundError } from './errors';
 import {
   appendUndoSnapshotToStack,
@@ -375,6 +379,7 @@ async function finalizeResizeResult(params: FinalizeResizeParams): Promise<Curre
   ]);
 
   const finalPageStatus = resolvePageStatus(ctx.tab?.url, latestMetrics !== null);
+  const overflowMatchCount = sanitizeOverflowMatchCount(latestMetrics);
 
   return {
     windowId: updatedWin.id ?? ctx.windowId,
@@ -388,8 +393,9 @@ async function finalizeResizeResult(params: FinalizeResizeParams): Promise<Curre
     canUndo: prepared.canUndo,
     pageStatus: finalPageStatus,
     isRestrictedPage: finalPageStatus === 'restricted',
-    horizontalOverflowPx: latestMetrics ? (latestMetrics.horizontalOverflowPx ?? 0) : 0,
+    horizontalOverflowPx: sanitizeOverflowPx(latestMetrics),
     overflowHighlightActive: latestMetrics ? Boolean(latestMetrics.overflowHighlightActive) : false,
+    ...(overflowMatchCount !== undefined ? { overflowMatchCount } : {}),
   };
 }
 
