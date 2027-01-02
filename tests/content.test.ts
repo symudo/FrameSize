@@ -505,6 +505,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const preventDefault = vi.fn();
     const stopPropagation = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -594,6 +595,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     // Stale cloud shortcut must NOT have been applied
     const stalePreventDefault = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -609,6 +611,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     // Real local preset shortcut MUST be active (not permanently discarded)
     const localPreventDefault = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -708,6 +711,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     // Page must have converged to synced state (not stuck on syncEnabled: false)
     const preventDefault = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -743,6 +747,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
 
     const preventDefaultV2 = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -807,6 +812,7 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
     const preventDefault = vi.fn();
     const stopPropagation = vi.fn();
     keydownListeners[0]({
+      isTrusted: true,
       altKey: true,
       shiftKey: true,
       ctrlKey: false,
@@ -823,6 +829,80 @@ describe('content script storage delta consumption and multi-tab scaling', () =>
       expect.objectContaining({
         type: 'APPLY_PRESET',
         presetId: 'preset_2',
+      })
+    );
+  });
+
+  it('ignores untrusted synthetic keydown events for page shortcuts', async () => {
+    const initialPresets: Preset[] = [
+      { ...makePresets(1)[0], id: 'preset_1', shortcut: 'Alt+Shift+1' },
+    ];
+    const initialSettings: Settings = {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: true,
+      enablePageShortcuts: true,
+    };
+
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: true,
+        [STORAGE_KEYS.PRESETS]: initialPresets,
+        [STORAGE_KEYS.SETTINGS]: initialSettings,
+      },
+      initialSync: {
+        [STORAGE_KEYS.PRESETS]: initialPresets,
+        [STORAGE_KEYS.SETTINGS]: initialSettings,
+      },
+    });
+
+    const { keydownListeners } = installFakeDomWindow(mock.mockChrome);
+
+    vi.resetModules();
+    await import('../src/content/index');
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Untrusted synthetic KeyboardEvent must be completely ignored
+    const untrustedPreventDefault = vi.fn();
+    const untrustedStopPropagation = vi.fn();
+    keydownListeners[0]({
+      isTrusted: false,
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit1',
+      key: '1',
+      target: null,
+      preventDefault: untrustedPreventDefault,
+      stopPropagation: untrustedStopPropagation,
+    } as unknown as KeyboardEvent);
+
+    expect(untrustedPreventDefault).not.toHaveBeenCalled();
+    expect(untrustedStopPropagation).not.toHaveBeenCalled();
+    expect(mock.sendMessage).not.toHaveBeenCalled();
+
+    // Genuine trusted KeyboardEvent still triggers the matching preset shortcut
+    const trustedPreventDefault = vi.fn();
+    const trustedStopPropagation = vi.fn();
+    keydownListeners[0]({
+      isTrusted: true,
+      altKey: true,
+      shiftKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      code: 'Digit1',
+      key: '1',
+      target: null,
+      preventDefault: trustedPreventDefault,
+      stopPropagation: trustedStopPropagation,
+    } as unknown as KeyboardEvent);
+
+    expect(trustedPreventDefault).toHaveBeenCalledTimes(1);
+    expect(trustedStopPropagation).toHaveBeenCalledTimes(1);
+    expect(mock.sendMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'APPLY_PRESET',
+        presetId: 'preset_1',
       })
     );
   });
