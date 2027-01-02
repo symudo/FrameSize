@@ -1004,23 +1004,25 @@ describe('serialized read-modify-write and error handling', () => {
     expect(loaded.settings.tooltipPosition).toBe('top-left');
   });
 
-  it('enableCloudSyncLatest merges divergent local and cloud presets by id without dropping remote presets', async () => {
-    const localPresets: Preset[] = [
-      { id: 'shared', title: 'Local Edited Shared', width: 1440, height: 900, target: 'viewport', icon: 'desktop', alignment: 'center' },
-      { id: 'local-only', title: 'Local Only', width: 1024, height: 768, target: 'viewport', icon: 'tablet', alignment: 'center' },
-    ];
-    const cloudPresets: Preset[] = [
-      { id: 'shared', title: 'Remote Shared', width: 1280, height: 720, target: 'viewport', icon: 'desktop', alignment: 'center' },
-      { id: 'remote-only', title: 'Remote Only', width: 390, height: 844, target: 'viewport', icon: 'mobile', alignment: 'center' },
-    ];
+  it('enableCloudSyncLatest recovers after quota fallback when presets are trimmed locally without resurrecting deleted cloud presets', async () => {
+    const largeCloudPresets = makePresets(40).map((p, idx) => ({
+      ...p,
+      id: `cloud_preset_${idx + 1}`,
+    }));
+    const trimmedLocalPresets = largeCloudPresets.slice(0, 10);
+
+    expect(
+      new TextEncoder().encode(STORAGE_KEYS.PRESETS + JSON.stringify(trimmedLocalPresets)).byteLength
+    ).toBeLessThan(SYNC_QUOTA_BYTES_PER_ITEM);
+
     const mock = createMockChromeStorage({
       initialLocal: {
         [STORAGE_KEYS.SYNC_PREF]: false,
-        [STORAGE_KEYS.PRESETS]: localPresets,
+        [STORAGE_KEYS.PRESETS]: trimmedLocalPresets,
         [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, tooltipPosition: 'top-left' },
       },
       initialSync: {
-        [STORAGE_KEYS.PRESETS]: cloudPresets,
+        [STORAGE_KEYS.PRESETS]: largeCloudPresets,
         [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'bottom-right' },
       },
     });
@@ -1034,52 +1036,83 @@ describe('serialized read-modify-write and error handling', () => {
 
     expect(res.usedFallback).toBe(false);
     expect(res.settings.syncEnabled).toBe(true);
-    expect(res.presets.map((p) => p.id)).toEqual(['shared', 'local-only', 'remote-only']);
-    expect(res.presets[0].title).toBe('Local Edited Shared');
-
-    expect((mock.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
-      'shared',
-      'local-only',
-      'remote-only',
-    ]);
-    expect((mock.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual([
-      'shared',
-      'local-only',
-      'remote-only',
-    ]);
+    expect(res.presets.map((p) => p.id)).toEqual(trimmedLocalPresets.map((p) => p.id));
+    expect((mock.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(
+      trimmedLocalPresets.map((p) => p.id)
+    );
+    expect((mock.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(
+      trimmedLocalPresets.map((p) => p.id)
+    );
     expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(true);
 
     const loaded = await loadAppData();
-    expect(loaded.presets.map((p) => p.id)).toEqual(['shared', 'local-only', 'remote-only']);
+    expect(loaded.presets.map((p) => p.id)).toEqual(trimmedLocalPresets.map((p) => p.id));
     expect(loaded.settings.syncEnabled).toBe(true);
   });
 
-  it('enableCloudSyncLatest returns usedFallback without altering cloud or local presets when merged payload exceeds 8,192 bytes', async () => {
-    const localPresets = makePresets(40).map((p, idx) => ({
-      ...p,
-      id: `local_preset_${idx + 1}`,
-    }));
-    const cloudPresets = makePresets(40).map((p, idx) => ({
-      ...p,
-      id: `cloud_preset_${idx + 1}`,
-    }));
-
-    expect(
-      new TextEncoder().encode(STORAGE_KEYS.PRESETS + JSON.stringify(localPresets)).byteLength
-    ).toBeLessThan(SYNC_QUOTA_BYTES_PER_ITEM);
-    expect(
-      new TextEncoder().encode(STORAGE_KEYS.PRESETS + JSON.stringify([...localPresets, ...cloudPresets])).byteLength
-    ).toBeGreaterThan(SYNC_QUOTA_BYTES_PER_ITEM);
-
+  it('enableCloudSync failure branch performs zero storage reads and does not write KEY_PRESETS or emit PRESETS onChanged', async () => {
+    const cloudPresets: Preset[] = [
+      { id: 'cloud-only', title: 'Cloud Only', width: 1920, height: 1080, target: 'viewport', icon: 'desktop', alignment: 'center' },
+    ];
+    const callerPresets = makePresets(68);
     const mock = createMockChromeStorage({
       initialLocal: {
-        [STORAGE_KEYS.SYNC_PREF]: false,
-        [STORAGE_KEYS.PRESETS]: localPresets,
-        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: false, tooltipPosition: 'top-left' },
+        [STORAGE_KEYS.SYNC_PREF]: true,
+        // Intentionally omit KEY_PRESETS to verify DEFAULT_PRESETS and cloud presets are not written on failure
+        [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'top-left' },
       },
       initialSync: {
         [STORAGE_KEYS.PRESETS]: cloudPresets,
         [STORAGE_KEYS.SETTINGS]: { ...DEFAULT_SETTINGS, syncEnabled: true, tooltipPosition: 'bottom-right' },
+      },
+    });
+    const observedLocalChanges: StorageChangeMap[] = [];
+    mock.mockChrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === 'local') {
+        observedLocalChanges.push(changes);
+      }
+    });
+
+    delete (globalThis as Record<string, unknown>).browser;
+    (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
+    vi.resetModules();
+
+    const { enableCloudSync } = await import('../src/shared/storage');
+    const res = await enableCloudSync(callerPresets, {
+      ...DEFAULT_SETTINGS,
+      syncEnabled: false,
+      tooltipPosition: 'top-left',
+    });
+
+    expect(res).toEqual({ usedFallback: true });
+    expect(mock.mockChrome.storage.local.get).not.toHaveBeenCalled();
+    expect(mock.mockChrome.storage.sync.get).not.toHaveBeenCalled();
+    expect(mock.mockChrome.storage.local.set).toHaveBeenCalledTimes(1);
+    expect(mock.mockChrome.storage.local.set).toHaveBeenCalledWith({
+      [STORAGE_KEYS.SYNC_PREF]: false,
+      [STORAGE_KEYS.SETTINGS]: {
+        ...DEFAULT_SETTINGS,
+        syncEnabled: false,
+        tooltipPosition: 'top-left',
+      },
+    });
+    expect(mock.localStore[STORAGE_KEYS.PRESETS]).toBeUndefined();
+    expect(observedLocalChanges).toHaveLength(1);
+    expect(STORAGE_KEYS.PRESETS in observedLocalChanges[0]).toBe(false);
+    // Cloud storage remains completely untouched
+    expect((mock.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(['cloud-only']);
+  });
+
+  it('mutateSettings in pure local mode avoids redundant isSyncEnabledLocal reads', async () => {
+    const mock = createMockChromeStorage({
+      initialLocal: {
+        [STORAGE_KEYS.SYNC_PREF]: false,
+        [STORAGE_KEYS.PRESETS]: DEFAULT_PRESETS,
+        [STORAGE_KEYS.SETTINGS]: {
+          ...DEFAULT_SETTINGS,
+          syncEnabled: false,
+          tooltipPosition: 'bottom-right',
+        },
       },
     });
 
@@ -1087,22 +1120,14 @@ describe('serialized read-modify-write and error handling', () => {
     (globalThis as Record<string, unknown>).chrome = mock.mockChrome;
     vi.resetModules();
 
-    const { enableCloudSyncLatest } = await import('../src/shared/storage');
-    const res = await enableCloudSyncLatest();
+    const { mutateSettings } = await import('../src/shared/storage');
+    const res = await mutateSettings((current) => ({ ...current, tooltipPosition: 'top-right' }));
 
-    expect(res.usedFallback).toBe(true);
+    expect(res.usedFallback).toBe(false);
     expect(res.settings.syncEnabled).toBe(false);
-    expect(res.presets.map((p) => p.id)).toEqual(localPresets.map((p) => p.id));
-
-    // Local presets remain intact and sync remains disabled
-    expect(mock.localStore[STORAGE_KEYS.SYNC_PREF]).toBe(false);
-    expect((mock.localStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(
-      localPresets.map((p) => p.id)
-    );
-    // Cloud storage remains completely untouched
-    expect((mock.syncStore[STORAGE_KEYS.PRESETS] as Preset[]).map((p) => p.id)).toEqual(
-      cloudPresets.map((p) => p.id)
-    );
-    expect((mock.syncStore[STORAGE_KEYS.SETTINGS] as Settings).tooltipPosition).toBe('bottom-right');
+    expect(res.settings.tooltipPosition).toBe('top-right');
+    // Only 1 local.get from loadSettings() and 1 local.set — no extra isSyncEnabledLocal() call
+    expect(mock.mockChrome.storage.local.get).toHaveBeenCalledTimes(1);
+    expect(mock.mockChrome.storage.local.set).toHaveBeenCalledTimes(1);
   });
 });

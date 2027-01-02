@@ -302,9 +302,13 @@ export async function savePresets(presets: Preset[]): Promise<{ usedFallback: bo
   return { usedFallback: false };
 }
 
-export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
+async function saveSettingsInternal(
+  settings: Settings,
+  knownSyncEnabled?: boolean
+): Promise<{ usedFallback: boolean }> {
   if (!settings.syncEnabled) {
-    const wasSyncEnabled = await isSyncEnabledLocal();
+    const wasSyncEnabled =
+      knownSyncEnabled !== undefined ? knownSyncEnabled : await isSyncEnabledLocal();
     if (wasSyncEnabled) {
       await disableSyncLocal({ settings });
       return { usedFallback: false };
@@ -333,6 +337,10 @@ export async function saveSettings(settings: Settings): Promise<{ usedFallback: 
   return { usedFallback: false };
 }
 
+export async function saveSettings(settings: Settings): Promise<{ usedFallback: boolean }> {
+  return saveSettingsInternal(settings);
+}
+
 /**
  * 开启云同步：先将当前 presets 与 settings 一次性写入 storage.sync，
  * 成功后才开启本地 syncEnabled；若配额超限或云端写入失败，不污染云端并保持本地关闭。
@@ -359,7 +367,17 @@ export async function enableCloudSync(
       [KEY_SETTINGS]: nextSettings,
     });
   } catch {
-    await safeDisableSyncLocal({ settings });
+    try {
+      await ext.storage.local.set({
+        [KEY_SYNC_PREF]: false,
+        [KEY_SETTINGS]: {
+          ...settings,
+          syncEnabled: false,
+        },
+      });
+    } catch {
+      // Sync fallback is best-effort once sync write has failed.
+    }
     return { usedFallback: true };
   }
 
@@ -388,7 +406,7 @@ export async function mutateSettings(
   return enqueueStorageMutation(async () => {
     const currentSettings = await loadSettings();
     const nextSettings = updater(currentSettings);
-    const { usedFallback } = await saveSettings(nextSettings);
+    const { usedFallback } = await saveSettingsInternal(nextSettings, currentSettings.syncEnabled);
     return {
       settings: usedFallback ? { ...nextSettings, syncEnabled: false } : nextSettings,
       usedFallback,
@@ -444,21 +462,6 @@ export async function replaceAppData(
   });
 }
 
-function mergePresetsById(localPresets: Preset[], cloudPresets: Preset[]): Preset[] {
-  if (cloudPresets.length === 0) {
-    return localPresets;
-  }
-  const seenIds = new Set(localPresets.map((p) => p.id));
-  const remoteOnly: Preset[] = [];
-  for (const preset of cloudPresets) {
-    if (!seenIds.has(preset.id)) {
-      seenIds.add(preset.id);
-      remoteOnly.push(preset);
-    }
-  }
-  return remoteOnly.length > 0 ? [...localPresets, ...remoteOnly] : localPresets;
-}
-
 export async function disableCloudSync(): Promise<{
   presets: Preset[];
   settings: Settings;
@@ -472,25 +475,10 @@ export async function enableCloudSyncLatest(): Promise<{
   usedFallback: boolean;
 }> {
   return enqueueStorageMutation(async () => {
-    const { useSync, localData, syncData } = await readStorageKeys([KEY_PRESETS, KEY_SETTINGS]);
-    const cloudPresets =
-      syncData && Array.isArray(syncData[KEY_PRESETS])
-        ? sanitizePresets(syncData[KEY_PRESETS])
-        : [];
-    const basePresets = sanitizePresets(
-      useSync && syncData && Array.isArray(syncData[KEY_PRESETS])
-        ? syncData[KEY_PRESETS]
-        : localData[KEY_PRESETS]
-    );
-    const latestSettings = sanitizeSettings(
-      useSync && syncData && syncData[KEY_SETTINGS]
-        ? syncData[KEY_SETTINGS]
-        : localData[KEY_SETTINGS]
-    );
-    const mergedPresets = useSync ? basePresets : mergePresetsById(basePresets, cloudPresets);
-    const { usedFallback } = await enableCloudSync(mergedPresets, latestSettings);
+    const { presets: latestPresets, settings: latestSettings } = await loadAppData();
+    const { usedFallback } = await enableCloudSync(latestPresets, latestSettings);
     return {
-      presets: usedFallback ? basePresets : mergedPresets,
+      presets: latestPresets,
       settings: { ...latestSettings, syncEnabled: !usedFallback },
       usedFallback,
     };
@@ -504,7 +492,7 @@ export async function initializeStorageDefaults(): Promise<void> {
     await savePresets(presets);
   }
   if (!localCheck[KEY_SETTINGS]) {
-    await saveSettings(settings);
+    await saveSettingsInternal(settings, settings.syncEnabled);
   }
 }
 
